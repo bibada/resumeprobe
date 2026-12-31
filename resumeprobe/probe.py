@@ -239,7 +239,11 @@ def main():
     mode = "model" if args.model else "scripted"
     if args.langgraph or args.native:
         from importlib.util import find_spec
-        if find_spec("langgraph") is None or (args.native and find_spec("langgraph.checkpoint.sqlite") is None):
+        try:
+            installed = find_spec("langgraph.checkpoint.sqlite" if args.native else "langgraph.graph")
+        except ModuleNotFoundError:
+            installed = None
+        if installed is None:
             parser.error('Install the optional runtime with python -m pip install ".[langgraph]"')
         mode = "native" if args.native else "langgraph"
     policies = POLICIES + ("adaptive",) if args.adaptive or not (args.model or args.compare) else POLICIES

@@ -1,5 +1,7 @@
 # ResumeProbe
 
+[![Recovery checks](https://github.com/bibada/resumeprobe/actions/workflows/test.yml/badge.svg)](https://github.com/bibada/resumeprobe/actions/workflows/test.yml)
+
 **Find out whether a tool-using agent repeats a write after a crash.**
 
 Python 3.10+ · Zero runtime dependencies · Offline by default · [简体中文](README.zh-CN.md) · [Experiment notes](EXPERIMENTS.md)
@@ -10,16 +12,33 @@ ResumeProbe runs that failure against a local HTTP service, restarts a Python wo
 
 ## Run the demo
 
-Extract the site archive and open `index.html`. Switch between checkpoint, new key, stable key and lookup, then disable server deduplication. The bilingual landing page replays stored traces. The four detailed reports are in Chinese.
-
-Install the wheel from the release directory, or install from a checkout with `python -m pip install .`.
+From the repository root, run the four-policy comparison without an API key.
 
 ```console
-python -m pip install ./resumeprobe-1.0.0-py3-none-any.whl
 python -m resumeprobe --compare --adaptive
 ```
 
-Open `report/compare/index.html`. This command uses no provider account. Run `python -m resumeprobe` for all 64 scripted cases. Use a separate `--out` directory to keep a run.
+Open `report/compare/index.html` and compare ticket counts for checkpoint and stable key.
+
+## Does a native checkpoint prevent duplicate writes?
+
+The following commands run 64 paired cases and replace the default reports under report and report/native.
+
+```console
+python -m pip install ".[langgraph]"
+python -m resumeprobe
+python -m resumeprobe --native
+python verify_native.py
+```
+
+Open `report/native/paired.html` or download **native-checkpoints** from a successful CI run.
+Select a cell to compare the first operation after restart and the final ledger with the scripted baseline.
+Both runs can agree on a duplicate. The verifier independently checks every write and notification target.
+
+The native worker uses LangGraph's SqliteSaver with synchronous persistence. A second process reads
+the pending node and resumes the same thread with null input. Adaptive recovery also records write
+intent and queries the service. For post-checkpoint crashes the harness pauses after the node,
+verifies the persisted state and exits. This does not simulate power loss.
 
 ## Run the same crash inside LangGraph
 

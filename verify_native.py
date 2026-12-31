@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 from verify import verify
+from resumeprobe.reporting import render
 
 
 def key(row):
@@ -38,7 +39,10 @@ def compare(baseline, native):
 
 if __name__ == "__main__":
     folder = Path("report/native")
-    summary = compare(verify(Path("report")), verify(folder, "native"))
+    baseline = verify(Path("report"))
+    native = verify(folder, "native")
+    summary = compare(baseline, native)
+    render(native + baseline, folder / "paired.html")
     print(summary)
     (folder / "summary.md").write_text(summary, encoding="utf8")
     if "GITHUB_STEP_SUMMARY" in os.environ:

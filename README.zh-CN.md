@@ -1,5 +1,37 @@
 # ResumeProbe 1.0
 
+[![Recovery checks](https://github.com/bibada/resumeprobe/actions/workflows/test.yml/badge.svg)](https://github.com/bibada/resumeprobe/actions/workflows/test.yml)
+
+测试 Agent 崩溃恢复后是否重复写入。实验使用本地 HTTP 服务、独立的 SQLite 业务记录和可中断的 Python 工作进程。
+
+## 三分钟体验
+
+在源码根目录运行以下命令，无需模型密钥。
+
+```console
+python -m resumeprobe --compare --adaptive
+```
+
+打开 `report/compare/index.html`，比较仅保存检查点和复用稳定键两列的工单数。
+
+## 原生检查点能防止重复写入吗？
+
+以下命令运行 64 组配对实验，覆盖 report 和 report/native 下的默认报告。
+
+```console
+python -m pip install ".[langgraph]"
+python -m resumeprobe
+python -m resumeprobe --native
+python verify_native.py
+```
+
+打开 `report/native/paired.html`，或从上方 CI 徽章进入最新成功的运行记录，下载 **native-checkpoints**。
+点击任意结果，比较原生恢复和脚本基线在相同条件下的首次操作、工单数与通知数。两组结果相同也可能意味着都重复写入了。
+校验脚本独立核对每条记录及通知指向的工单。
+
+原生模式使用 LangGraph 的 SqliteSaver 同步保存图状态。新进程沿用线程 ID，读取待执行节点，以空输入继续执行。
+「先查询」额外保存写入意图并查询服务端。「进度保存后」通过暂停节点后续执行、核实持久化结果再退出实现，未模拟主机断电。
+
 ## 在 LangGraph 节点中复现重复写入
 
 在当前源码目录运行以下命令，无需模型密钥。
@@ -17,20 +49,6 @@ python -m unittest -v test_langgraph
 工作进程在 StateGraph 的工具节点内退出。新进程按策略处理未确认的写入，再根据 ResumeProbe 的 SQLite 进度选择入口。
 这里检验的是外部工具写入结果，未使用 LangGraph 原生检查点。运行 `python -m resumeprobe --langgraph`
 可覆盖两种服务端行为和八个中断点。[查看 CI 和对照报告](https://github.com/bibada/resumeprobe/actions/workflows/test.yml)
-
-测试 Agent 进程崩溃重启后是否重复写入。实验使用本地 HTTP 服务、独立的 SQLite 业务记录和可中断的 Python 工作进程。
-
-## 三分钟体验
-
-解压演示站压缩包，打开 index.html，切换到中文。选择「复用稳定键」，再把服务端切到「忽略去重键」。查看右侧的两张工单，最后选择「先查状态」比较结果。
-
-在源码目录运行以下命令，无需密钥。
-
-```console
-python probe.py --compare --adaptive
-```
-
-打开 report/compare/index.html。前两组出现重复记录是预期结果。完整 64 组实验使用 python probe.py。
 
 ## 实验入口
 

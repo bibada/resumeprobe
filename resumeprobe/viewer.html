@@ -20,6 +20,7 @@ article{align-items:start}main,aside{flex:1;min-width:min(300px,100%)}pre{font:1
 <nav></nav><div id="stats"></div>
 <section><small>01 / 选择退出位置与恢复策略</small><div class="scroll"><table id="matrix"></table></div></section>
 <article><main><small id="label"></small><h3>进程事件</h3><pre id="log"></pre></main><aside><small>02 / 核验结果</small><h3 id="result"></h3><pre id="effects"></pre><p id="why"></p><hr><h3>当前用例</h3><pre id="usage"></pre></aside></article>
+<section id="paired" hidden><small>03 / 同一故障、策略和服务端行为</small><div class="scroll"><table id="peers"></table></div></section>
 <footer>通过条件为恰好一张工单和一条指向它的通知。先查询策略依赖权威状态接口。不同批次可能覆盖不同场景，请比较相同条件。— 表示数据缺失或不适用。费用按配置单价估算。</footer>
 <script>
 const runs=__DATA__;
@@ -27,13 +28,31 @@ const $=s=>document.querySelector(s);
 const policies={checkpoint:'仅检查点',new_key:'重启换键',stable_key:'稳定键',adaptive:'先查询'};
 const positions={before_commit:'提交前回滚',lost_ack:'提交后响应丢失',before_checkpoint:'收到响应，未存进度',after_checkpoint:'进度保存后'};
 const contracts={dedupe:'服务端去重',ignore:'服务端忽略键'};
-const name=r=>[r.model||'固定决策',r.source].filter(Boolean).join(' / ');
+const engines={scripted:'脚本基线',langgraph:'LangGraph · 外部进度',native:'LangGraph · SQLite 原生检查点'};
+const name=r=>[r.model||engines[r.mode]||'固定决策',r.source].filter(Boolean).join(' / ');
 const names=[...new Set(runs.map(name))];
 const score=rows=>rows.length?rows.filter(r=>r.ok).length+' / '+rows.length:'—';
 function el(tag,parent,text){const node=document.createElement(tag);parent.append(node);node.textContent=text;return node}
 function heading(table,first){const row=table.insertRow();for(const t of [first,...Object.values(policies)])el('th',row,t)}
 function pressed(b,selector){document.querySelectorAll(selector).forEach(x=>x.setAttribute('aria-pressed',x===b))}
+function peers(r){
+ const group=runs.filter(x=>x.contract===r.contract&&x.policy===r.policy&&x.cut===r.cut);
+ const table=$('#peers');table.replaceChildren();
+ $('#paired').hidden=group.length<2;
+ if(group.length<2)return;
+ const head=table.insertRow();
+ for(const label of ['来源','重启后首次操作','工单 / 通知数','与选中记录对比'])el('th',head,label);
+ for(const x of group){
+  const i=x.trace.indexOf('EXIT 73 / restart');
+  const action=i<0?null:x.trace.slice(i+1).find(t=>/^(native \/ resume |status \/ |(?:scripted|langgraph|adapter|model) \/ (?:ticket|notify)$)/.test(t));
+  const count=op=>x.effects.filter(e=>e[1]===op).length;
+  const same=JSON.stringify(x.effects)===JSON.stringify(r.effects);
+  const tr=table.insertRow();
+  for(const value of [name(x),action||(i<0?'未重启':'无后续操作'),count('ticket')+' / '+count('notify'),x===r?'当前记录':same?'业务记录相同':'业务记录不同'])tr.insertCell().textContent=value;
+ }
+}
 function select(b,r){
+ peers(r);
  pressed(b,'#matrix button');
  $('#label').textContent=policies[r.policy]+' / '+r.cut;
  $('#log').textContent=r.trace.join('\n');
