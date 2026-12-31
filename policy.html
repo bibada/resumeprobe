@@ -1,0 +1,61 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ResumeProbe · 策略实验室</title>
+<style>
+*{box-sizing:border-box}body{background:#f5f4ef;color:#132e36;margin:0;font:15px/1.65 system-ui}main{width:min(1100px,92%);margin:36px auto}header{display:flex;justify-content:space-between;font:bold 14px monospace;color:#16695f;letter-spacing:.06em}
+h1{font-size:clamp(27px,4vw,44px);letter-spacing:-.04em;margin:26px 0 2px}p{margin:6px 0 18px;color:#51636a}h2{font-size:19px;margin:0 0 12px}
+section{border:1px solid #d4dcd7;background:#fff;border-radius:17px;margin:18px 0;padding:22px;overflow:auto}
+table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:left}td,th{padding:11px;border-bottom:1px solid #e2e6e3}th{font-weight:500;color:#50666b}tr:last-child td{border:none}
+#summary tr:last-child{background:#e5f5ed;color:#075d4f;font-weight:bold}i{display:inline-block;width:85px;height:7px;background:#d7e4df;border-radius:5px;overflow:hidden;margin-right:9px}b{display:block;height:100%;background:#138273}
+button,select{padding:9px 14px;background:#edf1ef;color:#123945;border:1px solid #ccd8d4;font:inherit;border-radius:8px;cursor:pointer;margin:3px}
+button[aria-pressed=true]{background:#153c40;color:white}#traces{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:12px;margin-top:18px}
+article{background:#f4f6f5;border-radius:12px;padding:16px;min-width:0}pre{white-space:pre-wrap;font:13px/1.65 monospace;overflow-wrap:anywhere}small{color:#50666b}strong{font-size:17px}
+footer{font-size:13px;color:#50666b}.bad{color:#ab3d16}.good{color:#04705c}
+</style>
+<main><header>RESUMEPROBE / POLICY LAB <span>0.4 · OFFLINE</span></header>
+<h1>重启之后，应该再发一次通知吗？</h1>
+<p>用 24 次建单故障选择恢复策略，再在 12 个通知场景中逐一比较。每个场景独立运行三种策略。</p>
+<section><h2>01　通知任务 · 留出测试</h2>
+<table id="summary"><tr><th>策略</th><th>完成</th><th>重复写入</th><th>暂停</th><th>查询次数</th></tr></table>
+<small>已提交但无法确认的操作按暂停统计。重复写入按受影响的用例数统计。</small></section>
+<section><h2>02　复盘同一次故障</h2><div id="profiles"></div>
+<label>退出位置 <select id="cut"><option value="notify.lost_ack">通知提交后响应丢失</option><option value="notify.before_commit">通知提交前回滚</option><option value="notify.before_checkpoint">收到响应后尚未保存</option></select></label>
+<p id="choice"></p><div id="traces"></div></section>
+<section><h2>03　策略如何选出</h2>
+<p>每个服务配置单独计分。每完成一次得 1 分，每个重复写入用例扣 4 分，每次查询扣 0.05 分。暂停基准为 0 分，同分优先暂停。下表为建单训练集的平均分。</p>
+<table id="scores"><tr><th>服务能力</th><th>重试</th><th>查询</th><th>暂停</th><th>选择</th></tr></table></section>
+<p id="rule"></p><footer>固定决策模拟 · 单机串行 HTTP · 每个条件一次 · 假设服务能力声明准确，查询结果强一致。测试和训练共用模拟器，结果不能推断线上成功率或语言模型能力。</footer>
+</main>
+<script>
+const data=__DATA__;
+const $=s=>document.querySelector(s);
+const names={stable_key:'稳定键重试',adaptive:'先查询',learned:'按策略表执行',hold:'暂停写入'};
+const labels={'dedupe+lookup':'去重＋查询','dedupe+offline':'仅去重','ignore+lookup':'仅查询','ignore+offline':'两者均无'};
+function add(p,t,s){const e=document.createElement(t);e.textContent=s;p.append(e);return e}
+for(const [k,m] of Object.entries(data.summary)){
+ const tr=$('#summary').insertRow();tr.insertCell().textContent=names[k];
+ const cell=tr.insertCell();add(add(cell,'i',''),'b','').style.width=m.completed/m.cases*100+'%';
+ cell.append(m.completed+' / '+m.cases);
+ for(const f of ['duplicates','held','queries'])tr.insertCell().textContent=m[f];
+}
+$('#rule').textContent='与手写规则的动作一致率为 '+data.rule_matches+' / 12。规则优先使用去重，其次查询，否则暂停。这里只比较动作，没有额外运行第四组。';
+let current='ignore+offline';
+function draw(){
+ for(const b of $('#profiles').children)b.setAttribute('aria-pressed',b.value===current);
+ $('#choice').textContent='重启后的动作 · '+names[data.policy[current].action];
+ $('#traces').replaceChildren();
+ for(const [name,rows] of Object.entries(data.groups)){
+  const r=rows.find(x=>x.cut===$('#cut').value&&x.contract+(x.lookup?'+lookup':'+offline')===current);
+  const a=add($('#traces'),'article','');add(a,'small',names[name]);add(a,'br','');
+  const n=r.effects.filter(e=>e[1]==='notify').length;
+  add(a,'strong',(r.held?'暂停':r.ok?'完成':'重复写入')+' · '+n+' 条通知').className=r.ok?'good':'bad';
+  add(a,'pre',r.trace.slice(r.trace.indexOf('EXIT 73 / restart')).join('\n'));
+ }
+}
+for(const [k,row] of Object.entries(data.policy)){
+ const b=add($('#profiles'),'button',labels[k]);b.value=k;b.onclick=()=>{current=k;draw()};
+ const tr=$('#scores').insertRow();tr.insertCell().textContent=labels[k];
+ for(const a of ['stable_key','adaptive','hold'])tr.insertCell().textContent=row.scores[a].toFixed(2);
+ tr.insertCell().textContent=names[row.action];
+}
+$('#cut').onchange=draw;draw();
+</script></html>

@@ -1,0 +1,63 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ResumeProbe · 延迟与重试</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f0;color:#162d36;font:15px/1.6 system-ui}main{width:min(1080px,92%);margin:32px auto}header,nav,.pair{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}header{font:600 14px monospace;letter-spacing:.07em;color:#086650}
+h1{font-size:clamp(25px,4vw,42px);letter-spacing:-.035em;margin:24px 0 0}h2{font-size:18px;margin:0 0 12px}p,small,footer{color:#506471}section,details{padding:22px;background:white;border-radius:16px;border:1px solid #d8ddda;margin:18px 0;overflow:auto}
+nav{justify-content:start}button,select{font:inherit;padding:9px 16px;cursor:pointer;border:1px solid #c5d1cd;border-radius:9px;color:inherit;background:white}button[aria-pressed=true]{background:#103c40;color:white}
+.pair{align-items:stretch}.pair div{flex:1;min-width:150px;background:#123b40;color:#cfebe7;border-radius:13px;padding:16px 22px}.pair strong{display:block;color:white;font-size:29px}table{border-collapse:collapse;white-space:nowrap;width:100%}td,th{text-align:left;padding:12px 9px;border-bottom:1px solid #e2e7e4;font-variant-numeric:tabular-nums}th{font-size:13px;color:#54616a}tr.focus{background:#eff8f3}i{display:flex;width:165px;height:12px;border-radius:5px;overflow:hidden}.ok{background:#14816e}.duplicate{background:#db633e}.held{background:#a5aec0}em{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 5px}summary{cursor:pointer}#warning{border-left:4px solid #d98349;padding-left:12px}#trace td{font-size:14px}footer{font-size:13px}
+</style>
+<main><header>RESUMEPROBE　/　DELAY LAB <span id="seed"></span></header>
+<h1>“没查到”之后，何时可以重试？</h1>
+<p>一条通知可能已经发出，查询副本还未同步。切换环境，比较同一批故障下四种策略的结果。</p>
+<nav></nav><p id="params"></p><div class="pair" id="kpi"></div>
+<section><h2>01　通知恢复结果</h2>
+<small><em class="ok"></em>确认完成　<em class="duplicate"></em>重复通知　<em class="held"></em>暂停核实</small>
+<table><thead><tr><th>策略</th><th>结果分布</th><th>完成</th><th>重复</th><th>暂停</th><th>平均查询数</th><th>平均等待</th></tr></thead><tbody id="results"></tbody></table>
+<p id="warning"></p></section>
+<section><div class="pair" style="align-items:center"><h2>02　同一条通知的四种处理方式</h2><select id="example" aria-label="按训练阈值的结果选择样本"></select></div>
+<p id="truth"></p><table><thead id="times"></thead><tbody id="trace"></tbody></table>
+<small>— 表示策略已结束。实际提交状态与同步延迟仅在复盘中展示，策略运行时只收到查询结果。</small></section>
+<details><summary>03　训练候选与选择依据</summary>
+<p>常规环境训练，先排除重复比例超过 1% 的候选，再选平均得分最高者。每确认完成一次得 1 分，重复扣 4 分，每次查询扣 0.01 分，每等待一秒扣 0.1 分。暂停没有完成奖励。</p>
+<table><thead><tr><th>最早重试</th><th>完成</th><th>重复</th><th>暂停</th><th>平均得分</th></tr></thead><tbody id="train"></tbody></table></details>
+<footer>模拟实验 · 无服务端去重 · 50% 的样本支持确认未提交 · 所有时间为虚拟时间。训练和测试使用不同种子，各测试环境共享同一组随机数。训练约束不保证测试或线上风险。</footer></main>
+<script>
+const data=__DATA__;
+const $=s=>document.querySelector(s);
+const labels={normal:'常规同步',slow:'慢同步',outage:'高超时率'},statusNames={committed:'已提交',absent:'确认未提交',missing:'暂未查到',timeout:'超时'},outcomes={duplicate:'重复通知',held:'暂停',ok:'完成'};
+const ms=t=>t===null?'要求确认':t+' ms',pct=v=>(100*v).toFixed(2)+'%';
+const policies={immediate:'首次未查到即重试',fixed:'等待 100 ms',fitted:'训练阈值 · '+ms(data.selected),strict:'只接受确认结果'};
+function add(p,t,s){const e=document.createElement(t);e.textContent=s;p.append(e);return e}
+function row(id,cells,focus=false){const tr=$(id).insertRow();if(focus)tr.className='focus';for(const x of cells)tr.insertCell().textContent=x;return tr}
+$('#seed').textContent='0.5　/　SEED '+data.seed;
+row('#times',['策略',...data.times.map(ms),'动作','最终写入']);
+for(const c of data.training)row('#train',[ms(c.threshold),c.ok,c.duplicate,c.held,c.utility.toFixed(3)],c.threshold===data.selected);
+function trace(r){
+ const c=r.case;
+ $('#truth').textContent='样本 #'+c.id+' · 原通知'+(c.committed?'已提交':'已回滚')+' · 同步延迟 '+ms(c.lag_ms)+' · '+(c.proof?'支持':'不支持')+'确认未提交';
+ $('#trace').replaceChildren();
+ for(const [k,v] of Object.entries(r.results)){
+  const seen=new Map(v.history);
+  row('#trace',[policies[k],...data.times.map(t=>statusNames[seen.get(t)]||'—'),{retry:'重试',restore:'恢复',hold:'暂停'}[v.action],v.writes+' 条'],k==='fitted')
+ }
+}
+function draw(key,tab){
+ for(const b of $('nav').children)b.setAttribute('aria-pressed',b===tab);
+ const {summary,examples}=data.scenarios[key],m=summary.fitted,[prob,timeout,lag]=data.profiles[key];
+ $('#params').textContent=m.n+' 个样本 · 提交概率 '+pct(prob)+' · 单次查询超时概率 '+pct(timeout)+' · 同步延迟上界 '+ms(lag);
+ $('#kpi').replaceChildren();
+ for(const [k,v] of [['训练阈值',ms(data.selected)],['完成比例',pct(m.ok/m.n)],['重复比例',pct(m.duplicate/m.n)],['暂停核实',m.held+' 次']])add(add($('#kpi'),'div',k),'strong',v);
+ $('#results').replaceChildren();
+ for(const [k,v] of Object.entries(summary)){
+  const tr=row('#results',[policies[k],'',v.ok,v.duplicate,v.held,v.mean_reads.toFixed(2),v.mean_ms.toFixed(1)+' ms'],k==='fitted');
+  const bar=add(tr.cells[1],'i','');
+  for(const kind of ['ok','duplicate','held']){const s=add(bar,'span','');s.className=kind;s.style.width=pct(v[kind]/v.n)}
+ }
+ $('#warning').textContent=m.duplicate/m.n>data.limit?'重复比例超出训练时设定的 1%。同步滞后时，未查到记录仍可能意味着通知已发出。':'本批重复比例未超过 1%。暂停会降低完成率，请同时检查暂停数量。';
+ const sel=$('#example');sel.replaceChildren();
+ for(const k of ['duplicate','ok','held'])if(examples[k])add(sel,'option','阈值策略 · '+outcomes[k]).value=k;
+ sel.onchange=()=>trace(examples[sel.value]);sel.onchange();
+}
+for(const [k,label] of Object.entries(labels)){const b=add($('nav'),'button',label);b.onclick=()=>draw(k,b)}
+$('nav').children[1].click();
+</script></html>

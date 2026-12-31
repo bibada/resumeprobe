@@ -1,0 +1,68 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ResumeProbe · 风险监测</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f0;color:#17313a;font:15px/1.6 system-ui}main{width:min(1100px,93%);margin:32px auto}header,nav,#stats{display:flex;align-items:center;flex-wrap:wrap;gap:10px}header{justify-content:space-between;color:#096953;font:600 14px monospace}h1{font-size:clamp(26px,4vw,44px);letter-spacing:-.04em;margin:24px 0 0}p,small,footer{color:#506471}h2{font-size:18px;margin:0 0 12px}section{background:white;border-radius:15px;border:1px solid #d7deda;margin:18px 0;padding:20px;overflow:auto}
+button,select{font:inherit;background:white;border-radius:8px;border:1px solid #ccd7d6;color:inherit;padding:8px 13px;cursor:pointer}button[aria-pressed=true]{background:#133e41;color:white}#stats{margin-top:16px}#stats div{flex:1;min-width:165px;background:#103c40;border-radius:12px;color:#d7ebe8;padding:14px 20px}strong{display:block;font-size:26px;color:white}
+table{width:100%;white-space:nowrap;text-align:left;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{padding:10px;border-bottom:1px solid #e4e9e5}th{color:#527074;font-size:14px}tr.active{background:#e3f5ec}svg{display:block;width:100%;min-width:700px;font:13px system-ui}input{width:100%;accent-color:#138273}b{color:#c45331}em{color:#38699f;font-style:normal}footer{font-size:13px}
+</style>
+<main><header>RESUMEPROBE　/　RISK LAB　0.6<select id="method" aria-label="聚焦策略"></select></header>
+<h1>服务变慢后，策略多久能跟上？</h1>
+<p id="setup"></p><nav></nav><div id="stats"></div>
+<section><h2>01　同一批故障，五种处理方式</h2><table><thead><tr><th>策略</th><th>完成率</th><th>重复率</th><th>暂停率</th><th>平均等待</th><th>重复率范围</th></tr></thead><tbody></tbody></table>
+<small>各批次等权汇总，范围为不同随机种子下的最小值和最大值。暂停代表未确认，不等于没有写入。</small></section>
+<section><h2>02　连续任务回放 · 首个种子</h2><small><b>━ 重复写入率</b>　<em>━ 暂停率</em>　每点最多 50 个任务，拖动下方滑块查看各窗口。</small>
+<svg viewBox="0 0 980 236" role="img" aria-label="五阶段重复率和暂停率"></svg>
+<input type="range" id="cursor" min="0" value="0" aria-label="选择时间窗口"><p id="detail"></p><p id="lag"></p></section>
+<section><h2>03　策略可见的信息</h2>
+<p>延迟审计使用最近 400 条已复核任务，结果晚 25 个任务到达。对 350 和 1000 毫秒两个候选计算重复风险的 Wilson 区间上端，选择上端不超过 1% 的最短等待时间。都不满足时只接受确认结果。</p>
+<p>快速告警检查最近 24 个任务。若至少 10 次在 350 毫秒仍暂未查到，接下来 30 个任务只接受确认结果。持续告警会延长保护期。组合策略优先执行告警。</p>
+</section><footer>离线模拟 · 没有写入去重 · 统计上端是启发式信号，无法保证动态环境风险低于 1%。延迟审计假设能回放完整的历史副本状态。等待均为虚拟时间。</footer></main>
+<script>
+const d=__DATA__;
+const $=s=>document.querySelector(s);
+const phases={all:'全程',normal:'常规',moderate:'中等延迟',slow:'慢同步',outage:'高超时',recovery:'恢复常规'};
+const methods={fixed:'固定 350 ms',strict:'只接受确认',audit:'仅延迟审计',alarm:'仅快速告警',combined:'审计＋告警'};
+const pct=v=>(100*v).toFixed(2)+'%';
+function add(p,t,v){const e=document.createElement(t);e.textContent=v;p.append(e);return e}
+for(const [k,v] of Object.entries(methods))add($('#method'),'option',v).value=k;
+$('#method').value='combined';
+$('#setup').textContent=d.repeats+' 个种子 · 每阶段 '+d.size+' 个任务 · 策略看不到阶段名称，切换时保留历史。';
+let phase='all';
+const pick=t=>phase==='all'?Object.values(t):[t[phase]];
+function totals(t,k){
+ const a=pick(t).map(x=>x[k]),n=a.reduce((v,r)=>v+r.n,0);
+ return ['ok','duplicate','held','mean_ms'].map(f=>a.reduce((v,r)=>v+r[f]*(f==='mean_ms'?r.n:1),0)/n)
+}
+function chart(){
+ const k=$('#method').value,rows=d.timeline,n=rows.length,i=Number($('#cursor').value),item=rows[i],r=item.rows[k];
+ const x=j=>48+920*(j+.5)/n;
+ let s='';
+ for(const y of [0,.25,.5,.75,1])s+='<text x="3" y="'+(207-y*165)+'">'+(y*100)+'%</text><path d="M48 '+(202-y*165)+'h920" stroke="#e2e8e5"/>';
+ Object.keys(phases).slice(1).forEach((p,j)=>{s+='<text x="'+(140+184*j)+'" y="18" text-anchor="middle">'+phases[p]+'</text><path d="M'+(48+j*184)+' 25v177" stroke="#b9cbc4"/>'});
+ for(const [f,color] of [['held','#38699f'],['duplicate','#c45331']]){
+ const line=rows.map((v,j)=>x(j)+','+(202-v.rows[k][f]*165/v.rows[k].n)).join(' ');
+ s+='<polyline points="'+line+'" fill="none" stroke="'+color+'" stroke-width="2.5"/>';
+ }
+ $('svg').innerHTML=s+'<path d="M'+x(i)+' 25v180" stroke="#142c32" stroke-dasharray="4 3"/>';
+ $('#detail').textContent=phases[item.phase]+' · 第 '+(item.start+1)+'–'+(item.start+r.n)+' 个任务　完成 '+r.ok+'，重复 '+r.duplicate+'，暂停 '+r.held+'。选择 350 ms / 1000 ms / 只接受确认的次数为 '+r.choices.join(' / ')+'。';
+ const a=d.trials[0][item.phase][k];
+ $('#lag').textContent='本阶段'+(a.first_change===null?'始终采用 350 ms':a.first_change===0?'从第一个任务起就未采用 350 ms':'首次偏离 350 ms 前经历 '+a.first_change+' 个任务，期间重复 '+a.duplicates_before_change+' 次')+'。';
+}
+function draw(){
+ for(const b of $('nav').children)b.setAttribute('aria-pressed',b.value===phase);
+ $('#stats').replaceChildren();$('tbody').replaceChildren();
+ for(const [k,name] of Object.entries(methods)){
+ const a=d.trials.map(t=>totals(t,k)),mean=a[0].map((_,j)=>a.reduce((v,r)=>v+r[j],0)/a.length),dups=a.map(r=>r[1]);
+ const tr=$('tbody').insertRow();
+ if(k===$('#method').value){
+ tr.className='active';
+ ['完成率','重复写入率','暂停率'].forEach((label,i)=>add(add($('#stats'),'div',label),'strong',pct(mean[i])));
+ }
+ for(const v of [name,...mean.slice(0,3).map(pct),mean[3].toFixed(1)+' ms',pct(Math.min(...dups))+' – '+pct(Math.max(...dups))])tr.insertCell().textContent=v;
+ }
+ chart();
+}
+$('#cursor').max=d.timeline.length-1;$('#cursor').oninput=chart;$('#method').onchange=draw;
+for(const [k,name] of Object.entries(phases)){const b=add($('nav'),'button',name);b.value=k;b.onclick=()=>{phase=k;$('#cursor').value=Math.max(0,d.timeline.findIndex(x=>x.phase===k));draw()}}
+draw();
+</script></html>

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ResumeProbe · Recovery lab</title>
+<style>
+*{box-sizing:border-box}body{background:#f6f6f1;color:#143434;font:16px/1.55 system-ui;margin:0}main{width:min(1150px,92%);margin:auto}header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding:22px 0;border-bottom:1px solid #d4ddd7}header strong{font-size:22px;letter-spacing:-1px}header strong:before{content:'↻';background:#103e39;color:#bafcd6;border-radius:10px;padding:1px 6px;margin-right:9px}
+small,label{font:600 13px/1.5 ui-monospace,monospace;letter-spacing:.04em}header small{color:#147363}h1{font-size:clamp(34px,5.1vw,66px);max-width:940px;line-height:1.05;letter-spacing:-.05em;margin:45px 0 20px;text-wrap:balance}p{color:#466565;max-width:750px;margin:10px 0 22px}
+button,select{cursor:pointer;font:inherit;color:inherit;background:#fff;border:1px solid #c9d5cc;padding:9px 15px;border-radius:10px;max-width:100%}button[aria-pressed=true]{background:#133d39;color:#fff}
+section{background:white;border:1px solid #d3ded5;border-radius:22px;padding:clamp(14px,3vw,30px);margin:28px 0}nav{justify-content:flex-start;margin:20px 0;gap:6px}
+.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:16px}
+article{background:#102c30;border-radius:15px;color:#eef8f5;padding:23px;min-width:0}article small{color:#78dbb4}ol{padding:0;list-style:none;font:14px/1.55 monospace}
+li{padding:3px 0;overflow-wrap:anywhere}li:before{content:'│ ';color:#6b9895}.cut{color:#ffbe81}.restore{color:#87eeb7}aside{background:#eff4ee;border-radius:15px;padding:24px;min-width:0}aside h2{font-size:26px;line-height:1.15;margin:16px 0}aside div div{padding:10px 0;border-bottom:1px solid #cddbd0}aside p{margin-top:20px}
+.links{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:16px 0 34px}a{color:inherit;text-decoration:none;border:1px solid #d2dbd2;border-radius:14px;background:#fff;padding:18px}a:hover{border-color:#007f64}a small{display:block;margin-bottom:15px;color:#17735b}footer{margin:30px 0;color:#476463;font-size:14px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}.links{grid-template-columns:1fr 1fr}nav button{flex:1 1 42%}h1{margin-top:30px}article,aside{padding:16px}}
+</style>
+<main><header><strong>ResumeProbe</strong><div><small>V1.0　</small><button id="lang">中文</button></div></header>
+<h1 id="title"></h1><p id="intro"></p>
+<section><div class="row"><label for="contract" id="lab"></label><select id="contract"><option value="dedupe"></option><option value="ignore"></option></select></div>
+<nav></nav><div class="grid"><article><small id="events"></small><ol></ol></article><aside><small id="status"></small><h2></h2><div id="ledger"></div><p id="explanation"></p></aside></div></section>
+<div class="links"></div><footer></footer></main>
+<script>
+const runs=__CASES__;
+const $=q=>document.querySelector(q);
+let zh=false,policy='checkpoint';
+function put(p,tag,text){const el=document.createElement(tag);el.textContent=text;p.append(el);return el}
+function draw(){
+ const t=(en,cn)=>zh?cn:en;
+ document.documentElement.lang=t('en','zh-CN');
+ $('#lang').textContent=t('中文','English');
+ $('#title').textContent=t('One lost response. How many tickets?','响应丢了，工单会建几次？');
+ $('#intro').textContent=t('The service saved a ticket. The worker crashed before receiving its ID. Switch recovery strategies to replay the same failure and inspect the final records.','服务端已经建单，工作进程却在收到编号前崩溃。切换恢复策略，复盘同一故障并核对最终记录。');
+ $('#lab').textContent=t('01 / LOST ACKNOWLEDGEMENT','01 / 提交后响应丢失');
+ $('#contract').options[0].textContent=t('Server deduplicates','服务端支持去重');
+ $('#contract').options[1].textContent=t('Server ignores keys','服务端忽略去重键');
+ $('nav').replaceChildren();
+ for(const [key,label] of Object.entries({checkpoint:t('Checkpoint only','仅检查点'),new_key:t('New key','重启换键'),stable_key:t('Stable key','复用稳定键'),adaptive:t('Check status','先查状态')})){
+ const b=put($('nav'),'button',label);b.setAttribute('aria-pressed',key===policy);b.onclick=()=>{policy=key;draw()};
+ }
+ const row=runs.find(r=>r.policy===policy&&r.contract===$('#contract').value);
+ $('#events').textContent=t('WORKER + SERVICE / RECORDED TRACE','进程与服务 / 已记录轨迹');
+ $('ol').replaceChildren();
+ for(const line of row.trace){const li=put($('ol'),'li',line);if(/EXIT|closed/.test(line))li.className='cut';if(/restored|reused/.test(line))li.className='restore'}
+ $('#status').textContent=row.ok?t('PASS / ONCE','通过 / 仅执行一次'):t('FAIL / DUPLICATE','失败 / 重复写入');
+ $('#status').style.color=row.ok?'#08745b':'#aa401a';
+ $('h2').textContent=row.ok?t('1 ticket, 1 notification','1 张工单，1 条通知'):t('2 tickets, 1 notification','2 张工单，1 条通知');
+ $('#ledger').replaceChildren();
+ for(const [id,op,target] of row.effects)put($('#ledger'),'div','#'+id+'　'+(op==='ticket'?t('Ticket created','创建工单'):t('Owner notified for #','通知负责人 · 工单 #')+target));
+ $('#explanation').textContent=policy==='adaptive'?t('The worker found the original ticket through an authoritative lookup and skipped the second write.','工作进程查到原工单编号，跳过第二次写入。'):row.ok?t('The same idempotency key let the service return ticket #1.','服务端识别到相同的去重键，返回了原工单 #1。'):policy==='checkpoint'?t('The checkpoint was empty. Without an operation key the service accepted another ticket.','检查点尚未保存，也没有提供去重键，因此服务端再次建单。'):policy==='new_key'?t('Changing keys made the retry look like a new operation.','重启后更换了去重键，服务端将重试当作新请求。'):t('The key was stable, but the service ignored it.','工作进程复用了原键，但服务端没有去重。');
+ $('.links').replaceChildren();
+ for(const [key,name] of Object.entries({crash:t('Crash matrix','崩溃矩阵'),policy:t('Policy selection','策略选择'),delay:t('Delayed reads','延迟查询'),risk:t('Risk monitoring','风险监测')})){
+ const a=put($('.links'),'a','');a.href=key+'.html';put(a,'small',key.toUpperCase()+' ↗');put(a,'strong',name);
+ }
+ $('footer').textContent=t('Offline scripted replay · No API calls · Detailed lab reports in Chinese. A successful case requires one ticket and one notification referencing it.','离线固定决策回放 · 不调用 API · 通过条件为恰好一张工单和一条对应通知。');
+}
+$('#lang').onclick=()=>{zh=!zh;draw()};$('#contract').onchange=draw;draw();
+</script></html>
