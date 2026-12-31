@@ -10,6 +10,29 @@ from experiments.policy_lab import report
 from scripts.demo_batch import build_batch
 from scripts.verify_native import compare
 from resumeprobe.reporting import render
+from resumeprobe.retention import verify_matrix
+from experiments.sequence import verify as verify_sequence, BOUNDARIES, POLICIES, CONTRACTS
+from itertools import product
+
+
+def extended_reports(out):
+    """Check both downloaded matrices and render locally from verified JSON."""
+    timed = json.loads(Path("report/retention/runs.json").read_text(encoding="utf8"))
+    verify_matrix(timed, 1000, ("scripted", "native"))
+    sequence = json.loads(Path("report/sequence/matrix/runs.json").read_text(encoding="utf8"))
+    expected = set()
+    for mode in ("scripted", "native"):
+        cuts = BOUNDARIES if mode == "scripted" else ("lost_ack",)
+        for policy, contract, first, second in product(POLICIES, CONTRACTS, cuts, cuts):
+            expected.add((mode, policy, contract, f"ticket.{first}+notify.{second}"))
+    for row in sequence:
+        expected.remove((row["mode"], row["policy"], row["contract"], row["cut"]))
+        first, second = row["cut"].split("+")
+        verify_sequence(row, first.split(".")[1], second.split(".")[1])
+    if expected:
+        raise ValueError("Incomplete double-crash matrix")
+    render(timed, out / "retention.html")
+    render(sequence, out / "sequence.html")
 
 
 def build(native=False):
@@ -26,6 +49,7 @@ def build(native=False):
         (out / f"{name}.html").write_bytes((folder / "index.html").read_bytes())
     build_batch(out / "batch.html")
     if native:
+        extended_reports(out)
         rows = verify(Path("report/native"), "native")
         print(compare(runs, rows))
         render(rows + runs, out / "native.html")

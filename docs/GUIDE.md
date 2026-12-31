@@ -1,6 +1,6 @@
 # ResumeProbe user guide
 
-[Project home](../README.md) · [Offline demo](https://github.com/bibada/resumeprobe/releases/download/v1.1.0/resumeprobe-1.1.0-demo.zip) · [Experiment design](EXPERIMENTS.md)
+[Project home](../README.md) · [Offline demo](https://github.com/bibada/resumeprobe/releases/download/v1.2.0/resumeprobe-1.2.0-demo.zip) · [Experiment design](EXPERIMENTS.md)
 
 Run commands from the repository root. Older checkouts used root-level launchers.
 Use `python -m resumeprobe` for the runner and `python -m resumeprobe report` for saved runs.
@@ -51,6 +51,28 @@ Each snapshot contains all committed effects at process exit. The timeline butto
 the selected snapshot while the verdict always refers to the final ledger.
 A held or rejected decision stops execution early. Inspect `exit_code` before interpreting
 `planned_cut` as an injected failure. Reports saved before this feature remain readable.
+
+## Deduplication key lifetime
+
+The current checkout can expire a service's idempotency key while retaining the underlying business record. Both writes commit and lose their responses. The supervisor advances a virtual clock between worker processes, so the chosen interval adds no wall-clock sleep.
+
+```console
+python -m resumeprobe retention --ttl-ms 1000
+```
+
+Open `report/retention/index.html`. Rows are the delay before the first restart. Columns are the delay before the second restart. Cells show ticket and notification counts. Select one to inspect the ledger snapshots and trace. The first grid compares the same stable key before, at and after expiry. Use `--out` to keep separate experiments.
+
+The default command runs 36 cases. Add `--native` with the LangGraph extra installed to repeat all 36 with SQLite checkpoints. The CI artifact **retention-boundaries** contains the paired reports. Select either engine in the report to compare equivalent runs.
+
+```python
+from resumeprobe import run_case
+
+row = run_case(policy="stable_key", cut=("ticket.lost_ack", "notify.lost_ack"),
+               ttl_ms=1000, restart_ms=(999, 1000))
+assert row["effects"] == [(1, "ticket", None), (2, "notify", 1), (3, "notify", 1)]
+```
+
+For a single interruption use an integer delay. For two interruptions supply two delays or one integer to repeat it. Both timing arguments are required and apply only to a deduplicating service. A hit never refreshes the lifetime. The key expires when its age reaches the TTL. The operation index remains queryable. The experiment makes no assumptions about any live provider's retention period.
 
 ## Does a native checkpoint prevent duplicate writes?
 

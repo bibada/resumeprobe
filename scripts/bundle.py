@@ -6,7 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from resumeprobe import __version__
 
 
-PAGES = ("index", "crash", "native", "batch", "policy", "delay", "risk")
+PAGES = ("index", "crash", "native", "sequence", "retention", "batch", "policy", "delay", "risk")
 
 
 def package(dist):

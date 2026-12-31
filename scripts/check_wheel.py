@@ -28,6 +28,7 @@ def main():
         if version != __version__:
             raise ValueError("Unexpected installed version")
         run(cli, "batch", root / "examples/deepseek.json", "--repeats", "3")
+        run(cli, "retention", "--help")
         if (cwd / "report-model").exists():
             raise ValueError("Preview created model output")
         run(python, "-m", "resumeprobe", "--compare", "--adaptive")

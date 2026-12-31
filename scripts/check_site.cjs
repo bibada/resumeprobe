@@ -36,5 +36,5 @@ for (let i = 0; i < 2; i++) {
   }
 }
 const files = ['index.html', ...get('.links').children.map(link => link.href)]
-if (files.length !== (full ? 7 : 6) || files.sort().join() !== fs.readdirSync(site).sort().join()) throw Error(files)
+if (files.length !== (full ? 9 : 6) || files.sort().join() !== fs.readdirSync(site).sort().join()) throw Error(files)
 console.log(n, 'states checked, all links resolved')

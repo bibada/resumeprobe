@@ -16,7 +16,7 @@ from resumeprobe.recovery import resolve
 from resumeprobe.reporting import render, summarize
 
 from resumeprobe.agent import InvalidDecision, choose, post
-from resumeprobe.service import event, tools
+from resumeprobe.service import RetentionClock, event, tools
 
 STEPS = ("ticket", "notify")
 CUTS = ("before_commit", "lost_ack", "before_checkpoint", "after_checkpoint")
@@ -171,8 +171,13 @@ def worker(root, policy, attempt, url, cut="", mode="scripted", task="case-42"):
 
 
 def evaluate(policy, cut, contract="dedupe", mode="scripted", journal=None, lookup_enabled=True, action=None,
-             replica=None, deadline=None, model_env=None, capture_errors=False):
+             replica=None, deadline=None, model_env=None, capture_errors=False, ttl_ms=None, restart_ms=None):
     schedule = schedule_for(cut)
+    clock = None
+    if ttl_ms is not None or restart_ms is not None:
+        if contract != "dedupe" or mode == "model":
+            raise ValueError("Finite retention requires a deduplicating service and local execution")
+        clock = RetentionClock(ttl_ms, restart_ms, len(schedule))
     if len(schedule) > 1 and (mode == "model" or policy == "learned"):
         raise ValueError("Multiple interruptions require a local policy and decision source")
     cut = "+".join(schedule)
@@ -189,8 +194,11 @@ def evaluate(policy, cut, contract="dedupe", mode="scripted", journal=None, look
         held = False
         failure = None
         attempts = []
-        with tools(root, contract, schedule, lookup_enabled, replica) as url:
+        with tools(root, contract, schedule, lookup_enabled, replica, clock) as url:
             for attempt, point in enumerate((*schedule, "none")):
+                if clock and attempt:
+                    clock.restart(attempt - 1)
+                    event(root, f"clock / restart at {clock.now} ms / TTL {clock.ttl} ms")
                 exit_code = None
                 try:
                     result = subprocess.run(
@@ -208,6 +216,8 @@ def evaluate(policy, cut, contract="dedupe", mode="scripted", journal=None, look
                 finally:
                     attempts.append(dict(attempt=attempt, planned_cut=point, exit_code=exit_code,
                                          effects=ledger(root)))
+                    if clock:
+                        attempts[-1]["service_ms"] = clock.now
                     if journal:
                         events = root / "events"
                         trace = events.read_text(encoding="utf8") if events.exists() else ""
@@ -238,19 +248,22 @@ def evaluate(policy, cut, contract="dedupe", mode="scripted", journal=None, look
                 reason = "no key" if policy == "checkpoint" else (
                     "server ignores key" if contract == "ignore" else
                     "key changed on restart" if policy == "new_key" else "unexpected replay")
-                if f"recovery / {op} unconfirmed, retry" in trace:
+                if any(line.startswith(f"{op} / expired #") for line in trace):
+                    reason = "deduplication key expired"
+                elif f"recovery / {op} unconfirmed, retry" in trace:
                     reason = "unconfirmed retry without deduplication"
                 findings.append(f"duplicate {op} / {reason}")
         log = root / "usage"
         calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
-        return dict(metrics=summarize(calls, round((perf_counter()-start)*1000)), held=held,
+        timing = dict(ttl_ms=clock.ttl, restart_ms=list(clock.gaps)) if clock else {}
+        return dict(metrics=summarize(calls, round((perf_counter()-start)*1000)), held=held, **timing,
                     policy=policy, contract=contract, mode=mode, cut=cut, ok=ok, effects=effects,
                     restarted="EXIT 73 / restart" in trace, attempts=attempts, findings=findings, trace=trace)
 
 
 
 def main():
-    parser = argparse.ArgumentParser(description="ResumeProbe - local crash lab", epilog="Subcommands: batch CONFIG, benchmark CONFIG, report SOURCES --out PAGE, --version")
+    parser = argparse.ArgumentParser(description="ResumeProbe - local crash lab", epilog="Subcommands: retention, batch CONFIG, benchmark CONFIG, report SOURCES --out PAGE, --version")
     parser.add_argument("--worker", nargs=6, help=argparse.SUPPRESS)
     parser.add_argument("--out", type=Path)
     engine = parser.add_mutually_exclusive_group()

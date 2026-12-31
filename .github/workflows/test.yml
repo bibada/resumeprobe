@@ -18,6 +18,12 @@ jobs:
           name: double-crash-matrix
           path: report/sequence/matrix/
           if-no-files-found: error
+      - run: python -m resumeprobe retention --native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: retention-boundaries
+          path: report/retention/
+          if-no-files-found: error
   langgraph:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -45,6 +51,28 @@ jobs:
           name: native-checkpoints
           path: report/native/
           if-no-files-found: error
+  package:
+    needs: [sequences, langgraph]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v5
+        with:
+          name: native-checkpoints
+          path: report/native/
+      - uses: actions/download-artifact@v5
+        with:
+          name: double-crash-matrix
+          path: report/sequence/matrix/
+      - uses: actions/download-artifact@v5
+        with:
+          name: retention-boundaries
+          path: report/retention/
+      - run: python -m resumeprobe
       - run: python -m experiments.policy_lab
       - run: python -m experiments.uncertainty
       - run: python -m experiments.risk_lab
@@ -80,10 +108,10 @@ jobs:
       - run: python -m pip wheel . --no-deps --wheel-dir dist
       - run: python -m scripts.check_wheel
   release:
-    needs: [test, langgraph, sequences]
+    needs: [test, package]
     if: >-
       github.event_name == 'push' && github.repository == 'bibada/resumeprobe' &&
-      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release ResumeProbe v1.1.0'
+      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release ResumeProbe v1.2.0'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -99,7 +127,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.1.0 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "ResumeProbe 1.1.0 · Agent recovery lab" \
-            --notes "Extract the demo ZIP and open index.html. Explore 64 paired LangGraph recovery cases and nine local HTTP trials without a model key. The Python wheel supports optional LangGraph persistence and resumable model batches. The included trials use scripted decisions, not a live provider." \
-            assets/resumeprobe-1.1.0-demo.zip assets/resumeprobe-1.1.0-py3-none-any.whl assets/SHA256SUMS.txt
+          gh release create v1.2.0 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "ResumeProbe 1.2.0 · Agent recovery lab" \
+            --notes "Extract the demo ZIP and open index.html. Explore 72 key expiry cases, 136 double-crash sequences and 64 paired LangGraph recovery cases without a model key. The Python wheel supports optional LangGraph persistence and resumable model batches. The included trials use scripted decisions, not a live provider." \
+            assets/resumeprobe-1.2.0-demo.zip assets/resumeprobe-1.2.0-py3-none-any.whl assets/SHA256SUMS.txt

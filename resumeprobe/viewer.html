@@ -17,14 +17,21 @@ article{align-items:start}main,aside{flex:1;min-width:min(300px,100%)}pre{font:1
 #attempts button[aria-pressed=true]{background:#17463f}
 #attempts small{display:block;margin-top:4px;letter-spacing:0}
 #snapshot{border-left:3px solid #75e5c0;padding-left:12px}
+#heatmaps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(410px,100%),1fr));gap:14px}
+#heatmaps>div{padding:13px;background:#0c1922;border-radius:12px;overflow:auto}
+#heatmaps h3{margin:0 0 6px;font-size:16px}
+#heatmaps button{padding:8px 5px;font:600 14px monospace}
+#heatmaps .partial{color:#ffda97;background:#513f21}
+#heatmaps th{font:14px monospace}
+#heatmaps .edge{color:#75e5c0;font-weight:bold}
 </style>
-<header>RESUMEPROBE　/　RECOVERY LAB　1.1<select aria-label="实验数据" id="source"></select></header>
+<header>RESUMEPROBE　/　RECOVERY LAB　1.2<select aria-label="实验数据" id="source"></select></header>
 <h1>故障恢复对照实验</h1>
 <p>创建工单 → 通知负责人。选择故障与策略，查看每次退出后的记录。通过条件以最终业务记录为准。</p>
 <section id="batch" hidden><small>批量评测 · 按模型与策略汇总</small><p id="budget"></p><div class="scroll"><table id="totals"></table></div><p>重复写入可与其他结果重叠。P95 按已收到的响应计算，任一请求缺少用量时总 Token 显示为 —。</p></section>
 <details open id="allruns"><summary>各批次结果 · 通过数 / 已运行数</summary><div class="scroll"><table id="overview"></table></div></details>
 <nav></nav><div id="stats"></div>
-<section><small>01 / 选择退出位置与恢复策略</small><div class="scroll"><table id="matrix"></table></div></section>
+<section id="choices"><small>01 / 选择退出位置与恢复策略</small><p id="legend" hidden></p><div id="heatmaps"></div><div class="scroll"><table id="matrix"></table></div></section>
 <section id="history" hidden><small>进程时间线 · 选择一次退出查看当时的业务记录</small><div id="attempts"></div><pre id="snapshot" aria-live="polite"></pre></section>
 <article><main><small id="label"></small><h3>进程事件</h3><pre id="log"></pre></main><aside><small>02 / 最终核验结果</small><h3 id="result"></h3><pre id="effects"></pre><p id="why"></p><hr><h3>当前用例</h3><pre id="usage"></pre></aside></article>
 <section id="paired" hidden><small>03 / 同一故障、策略和服务端行为</small><div class="scroll"><table id="peers"></table></div></section>
@@ -36,14 +43,14 @@ const policies={checkpoint:'仅检查点',new_key:'重启换键',stable_key:'稳
 const positions={before_commit:'提交前回滚',lost_ack:'提交后响应丢失',before_checkpoint:'收到响应，未存进度',after_checkpoint:'进度保存后'};
 const contracts={dedupe:'服务端去重',ignore:'服务端忽略键'};
 const engines={scripted:'脚本基线',langgraph:'LangGraph · 外部进度',native:'LangGraph · SQLite 原生检查点'};
-const name=r=>[r.model||engines[r.mode]||'固定决策',r.source].filter(Boolean).join(' / ');
+const name=r=>[r.model||engines[r.mode]||'固定决策',r.source,r.ttl_ms&&('TTL '+r.ttl_ms+' ms')].filter(Boolean).join(' / ');
 const names=[...new Set(runs.map(name))];
 const score=rows=>rows.length?rows.filter(r=>r.ok).length+' / '+rows.length:'—';
 function el(tag,parent,text){const node=document.createElement(tag);parent.append(node);node.textContent=text;return node}
 function heading(table,first){const row=table.insertRow();for(const t of [first,...Object.values(policies)])el('th',row,t)}
 function pressed(b,selector){document.querySelectorAll(selector).forEach(x=>x.setAttribute('aria-pressed',x===b))}
 function peers(r){
- const group=runs.filter(x=>x.contract===r.contract&&x.policy===r.policy&&x.cut===r.cut);
+ const group=runs.filter(x=>x.contract===r.contract&&x.policy===r.policy&&x.cut===r.cut&&x.ttl_ms===r.ttl_ms&&JSON.stringify(x.restart_ms)===JSON.stringify(r.restart_ms));
  const table=$('#peers');table.replaceChildren();
  $('#paired').hidden=group.length<2;
  if(group.length<2)return;
@@ -77,7 +84,7 @@ function timeline(r){
   const title=a.attempt===0?'初次执行':'重启 '+a.attempt;
   const state=({0:'完成',73:'故障退出',74:'拒绝决策',75:'暂停',null:'超时'})[a.exit_code]||'执行异常';
   const button=el('button',box,title+' · '+state);
-  el('small',button,'累计 '+a.effects.length+' 条 · 新增 '+(a.effects.length-previous)+' 条');
+  el('small',button,(a.service_ms==null?'':a.service_ms+' ms · ')+'累计 '+a.effects.length+' 条 · 新增 '+(a.effects.length-previous)+' 条');
   previous=a.effects.length;
   button.onclick=()=>{
    for(const child of box.children)child.setAttribute('aria-pressed',child===button);
@@ -90,12 +97,12 @@ function timeline(r){
 function select(b,r){
  timeline(r);
  peers(r);
- pressed(b,'#matrix button');
- $('#label').textContent=policies[r.policy]+' / '+r.cut;
+ pressed(b,'#choices button');
+ $('#label').textContent=policies[r.policy]+' / '+r.cut+(r.ttl_ms?' · 重启间隔 '+r.restart_ms.join(' / ')+' ms':'');
  $('#log').textContent=r.trace.join('\n');
  $('#result').textContent=r.held?'已暂停，需核实':r.ok?'业务记录正确':'未通过';
  $('#effects').textContent=ledgerText(r.effects);
- const reasons={'no key':'没有去重键','server ignores key':'服务端忽略去重键','key changed on restart':'重启后换键'};
+ const reasons={'no key':'没有去重键','server ignores key':'服务端忽略去重键','key changed on restart':'重启后换键','deduplication key expired':'重试时去重键已过期'};
  const notes=(r.findings||[]).map(f=>{
   const [kind,detail]=f.split(' / ');
   if(kind==='execution error')return '执行失败 · '+detail;
@@ -111,6 +118,38 @@ function select(b,r){
  const m=r.metrics||{},calls=m.calls||[];
  $('#usage').textContent=['进程总耗时 (ms)   '+(m.elapsed_ms??'—'),'请求耗时 (ms)     '+(calls.map(c=>c.ms).join(' / ')||'—'),'输入 / 输出 Token  '+(m.prompt_tokens??'—')+' / '+(m.completion_tokens??'—'),'估算费用 (USD)    '+(m.estimated_usd?.toFixed(7)??'—')].join('\n');
 }
+function heatmaps(rows,choose){
+ const ttl=rows[0].ttl_ms;
+ const sorted=values=>[...new Set(values)].sort((a,b)=>a-b);
+ let initial;
+ for(const policy of ['stable_key','adaptive','checkpoint','new_key']){
+  const group=rows.filter(r=>r.policy===policy);
+  if(!group.length)continue;
+  const panel=el('div',$('#heatmaps'),'');
+  el('h3',panel,policies[policy]+' · '+score(group)+' 通过');
+  const table=el('table',panel,''),head=table.insertRow();
+  el('th',head,'ms');
+  const columns=sorted(group.map(r=>r.restart_ms[1]));
+  for(const n of columns)el('th',head,n).className=n===ttl?'edge':'';
+  for(const a of sorted(group.map(r=>r.restart_ms[0]))){
+   const tr=table.insertRow();
+   el('th',tr,a).className=a===ttl?'edge':'';
+   for(const b of columns){
+    const cell=tr.insertCell();
+    const r=group.find(x=>x.restart_ms[0]===a&&x.restart_ms[1]===b);
+    if(!r){cell.textContent='—';continue}
+    const count=op=>r.effects.filter(e=>e[1]===op).length;
+    const button=el('button',cell,count('ticket')+' / '+count('notify'));
+    button.className=r.held?'hold':r.ok?'pass':r.effects.length===3?'partial':'fail';
+    button.title=policies[policy]+' · 第一次 '+a+' ms · 第二次 '+b+' ms · 工单 / 通知';
+    button.setAttribute('aria-label',button.title+' '+button.textContent);
+    button.onclick=()=>choose(button,r);
+    if(!initial||(policy==='stable_key'&&a===ttl&&b===ttl))initial=button;
+   }
+  }
+ }
+ if(initial)initial.onclick();
+}
 function show(tab,rows){
  pressed(tab,'nav button');
  $('#stats').replaceChildren();
@@ -118,12 +157,23 @@ function show(tab,rows){
  for(const [label,n] of [['通过用例',score(rows)],['重复写入用例',rows.filter(r=>r.effects.some((e,i,a)=>a.slice(0,i).some(f=>f[1]===e[1]))).length],['状态查询',rows.filter(r=>r.trace.some(t=>t.startsWith('recovery /'))).length],['模型请求',rows[0].mode==='model'&&counts.every(Boolean)?counts.reduce((a,b)=>a+b,0):'—']]){
   el('strong',el('div',$('#stats'),label),n)
  }
- const table=$('#matrix');table.replaceChildren();heading(table,'退出位置');
- for(const cut of new Set(rows.map(r=>r.cut))){
+ const table=$('#matrix');table.replaceChildren();
+ $('#heatmaps').replaceChildren();
+ const timed=rows.every(r=>r.ttl_ms&&r.restart_ms?.length===2&&r.cut==='ticket.lost_ack+notify.lost_ack');
+ table.hidden=timed;
+ $('#legend').hidden=!timed;
+ if(timed){
+  $('#legend').textContent='去重键在 '+rows[0].ttl_ms+' ms 到期。行是首次重启等待时间，列是第二次等待时间。每格显示工单数 / 通知数，点击查看写入过程。';
+  return heatmaps(rows,select);
+ }
+ heading(table,'退出位置');
+ const key=r=>r.cut+'|'+(r.restart_ms||[]).join(',');
+ for(const id of new Set(rows.map(key))){
+  const sample=rows.find(r=>key(r)===id);
   const row=table.insertRow();
-  row.insertCell().textContent=cutName(cut);
+  row.insertCell().textContent=cutName(sample.cut)+(sample.restart_ms?' · '+sample.restart_ms.join('/')+' ms':'');
   for(const p of Object.keys(policies)){
-   const cell=row.insertCell(),r=rows.find(x=>x.cut===cut&&x.policy===p);
+   const cell=row.insertCell(),r=rows.find(x=>key(x)===id&&x.policy===p);
    if(!r){cell.textContent='未运行';continue}
    const b=el('button',cell,r.held?'暂停':r.ok?'通过':'异常');
    b.className=r.held?'hold':r.ok?'pass':'fail';b.onclick=()=>select(b,r);

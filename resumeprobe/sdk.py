@@ -39,14 +39,14 @@ def bridge(decider):
 
 
 def run_case(policy="stable_key", cut="ticket.lost_ack", contract="dedupe", *,
-             decider=None, lookup=True, replica=None, deadline=None):
+             decider=None, lookup=True, replica=None, deadline=None, ttl_ms=None, restart_ms=None):
     """Replay one isolated case. A supplied decision callback lives in the supervisor."""
     if policy not in (*POLICIES, "adaptive") or contract not in CONTRACTS:
         raise ValueError("Unknown policy or service contract")
     schedule_for(cut)
     if deadline is not None and (policy != "adaptive" or deadline not in (0, 100, 350, 1000)):
         raise ValueError("Retry threshold requires adaptive and a supported virtual time")
-    options = dict(lookup_enabled=lookup, replica=replica, deadline=deadline)
+    options = dict(lookup_enabled=lookup, replica=replica, deadline=deadline, ttl_ms=ttl_ms, restart_ms=restart_ms)
     if decider is None:
         return evaluate(policy, cut, contract, **options)
     with bridge(decider) as endpoint:

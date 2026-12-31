@@ -1,6 +1,6 @@
 ![ResumeProbe · 响应丢失后，直接重试会重复建单，查询状态可以找回原工单](assets/recovery.svg)
 
-**[下载离线演示](https://github.com/bibada/resumeprobe/releases/download/v1.1.0/resumeprobe-1.1.0-demo.zip)**　·　[English](../README.md)　·　[SDK 与命令行](GUIDE.md)　·　[实验设计](EXPERIMENTS.md)　·　[版本发布](RELEASE.md)
+**[下载离线演示](https://github.com/bibada/resumeprobe/releases/download/v1.2.0/resumeprobe-1.2.0-demo.zip)**　·　[English](../README.md)　·　[SDK 与命令行](GUIDE.md)　·　[实验设计](EXPERIMENTS.md)　·　[版本发布](RELEASE.md)
 
 [![Recovery checks](https://github.com/bibada/resumeprobe/actions/workflows/test.yml/badge.svg)](https://github.com/bibada/resumeprobe/actions/workflows/test.yml)
 
@@ -8,7 +8,7 @@
 
 ## 三分钟体验
 
-[下载离线演示包](https://github.com/bibada/resumeprobe/releases/download/v1.1.0/resumeprobe-1.1.0-demo.zip) · [安装包与校验值](https://github.com/bibada/resumeprobe/releases/tag/v1.1.0)
+[下载离线演示包](https://github.com/bibada/resumeprobe/releases/download/v1.2.0/resumeprobe-1.2.0-demo.zip) · [安装包与校验值](https://github.com/bibada/resumeprobe/releases/tag/v1.2.0)
 
 解压整个 ZIP，打开 **index.html**，切换到中文。选择「服务端忽略去重键」，依次点击「复用稳定键」和「先查状态」，
 查看工单数量如何变化。页面下方还可以打开 LangGraph 的 64 组对照和 9 组本地模拟评测。回放无需安装 Python。
@@ -23,7 +23,7 @@ python -m resumeprobe --compare --adaptive
 
 ## 如果建单和通知的响应都丢了呢？
 
-在最新源码目录中执行以下命令，无需模型或密钥。已发布的 v1.1.0 演示包不包含这项新功能。
+在最新源码目录中执行以下命令，无需模型或密钥。
 
 ```console
 python -m resumeprobe --sequence ticket.lost_ack notify.lost_ack --out report/twice
@@ -35,6 +35,25 @@ python -m resumeprobe --sequence ticket.lost_ack notify.lost_ack --out report/tw
 
 运行 `python -m experiments.sequence` 验证 16 种中断组合、4 种策略和 2 种服务端行为，共 128 组。
 安装 LangGraph 扩展后追加 `--native` 可再验证 8 组原生检查点实验。完整报告位于 `report/sequence/matrix/index.html`。
+
+## 去重键过期后，重试还安全吗？
+
+在最新源码目录运行下面的命令，模拟工单和通知都已写入、两次响应都丢失的情况。服务端保留业务记录，去重键从各自写入时刻起生效，满 1,000 毫秒失效。使用虚拟时钟，不需要等待实际过期。
+
+```console
+python -m resumeprobe retention --ttl-ms 1000
+```
+
+打开 `report/retention/index.html`。行对应第一次重启前等待的时间，列对应第二次。每格显示「工单数 / 通知数」。点击「稳定键」热力图中的任意格子，查看三次进程退出时的记录。
+
+| 第一次等待 | 第二次等待 | 稳定键策略的结果 |
+|---:|---:|---|
+| 999 ms | 999 ms | 1 张工单，1 条通知 |
+| 999 ms | 1,000 ms | 1 张工单，2 条通知 |
+| 1,000 ms | 999 ms | 2 张工单，1 条通知指向第二张工单 |
+| 1,000 ms | 1,000 ms | 2 张工单，2 条通知都指向第二张工单 |
+
+默认验证 36 组实验。安装 LangGraph 扩展后追加 `--native`，可以再跑 36 组原生恢复实验。在报告右上角切换数据来源，核对同一等待时间组合下的两份结果。这里假设操作状态仍可准确查询，实验数据不能用来推断真实服务的过期时间。
 
 ## 原生检查点能防止重复写入吗？
 

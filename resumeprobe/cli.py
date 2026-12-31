@@ -12,6 +12,9 @@ from .reporting import main as report
 def main():
     if sys.argv[1:2] == ["--version"]:
         print(__version__)
+    elif sys.argv[1:2] == ["retention"]:
+        from .retention import main as retention
+        retention(sys.argv[2:])
     elif sys.argv[1:2] == ["report"]:
         sys.argv.pop(1)
         report()

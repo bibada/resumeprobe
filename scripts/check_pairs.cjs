@@ -7,7 +7,7 @@ new Function(js.replace('__DATA__', '[]'))
 class Row {
   children = []
   append(item) { this.children.push(item) }
-  insertCell() { const cell = {}; this.append(cell); return cell }
+  insertCell() { const cell = new Row(); this.append(cell); return cell }
 }
 const table = {
   replaceChildren() { this.rows = [] },
@@ -63,3 +63,26 @@ assert.match(snapshot.textContent,/无提交记录/)
 timeline(ref)
 assert.equal(panel.hidden,true)
 assert.equal(snapshot.textContent,'')
+
+const maps = new Row()
+const heatDoc = {
+  querySelector: () => maps,
+  createElement: tag => tag === 'table' ? {
+    rows:[], insertRow(){const row=new Row();this.rows.push(row);return row}
+  } : {setAttribute(){},append(x){(this.children??=[]).push(x)}}
+}
+const heatmaps = new Function('document','runs',js.split('const runs=__DATA__;')[1].split('function show(tab')[0]+';return heatmaps')(heatDoc,[])
+let selected
+const timed = [11,9,10].flatMap(a=>[10,11,9].map(b=>({
+  ...ref,ttl_ms:10,restart_ms:[a,b],ok:a<10&&b<10,
+  effects:[...ref.effects,...(a>=10?[[3,'ticket',null]]:[]),...(b>=10?[[4,'notify',1]]:[])]
+})))
+heatmaps(timed,(_,r)=>{selected=r.restart_ms})
+assert.deepEqual(selected,[10,10])
+const cells = maps.children[0].children[1].rows
+assert.equal(cells[2].children[2].children[0].textContent,'2 / 2')
+assert.equal(cells[1].children[1].children[0].className,'pass')
+cells[1].children[3].children[0].onclick()
+assert.deepEqual(selected,[9,11])
+assert.equal(cells[1].children[3].children[0].textContent,'1 / 2')
+console.log('Retention grid, boundary selection and mixed waits passed')

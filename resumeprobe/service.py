@@ -17,17 +17,44 @@ class DropResponse(Exception):
     pass
 
 
-def tool(root, step, key, target, cut="", operation=None):
+class RetentionClock:
+    """Service time advances only on worker restarts and virtual status reads."""
+    def __init__(self, ttl_ms, restart_ms, count):
+        gaps = tuple(restart_ms) if isinstance(restart_ms, (list, tuple)) else (restart_ms,) * count
+        if type(ttl_ms) is not int or not 1 <= ttl_ms <= 2**31 - 1:
+            raise ValueError("ttl_ms must be a positive 32-bit integer")
+        if len(gaps) != count or any(type(n) is not int or not 0 <= n <= 2**31 for n in gaps):
+            raise ValueError("Expected one nonnegative delay per restart, at most 2**31 ms")
+        self.ttl = ttl_ms
+        self.gaps = gaps
+        self.now = self.started = 0
+
+    def restart(self, index):
+        self.now += self.gaps[index]
+        self.started = self.now
+
+    def observe(self, elapsed):
+        self.now = max(self.now, self.started + elapsed)
+
+
+def tool(root, step, key, target, cut="", operation=None, *, clock=None):
     with closing(sqlite3.connect(root / "service.db")) as db:
-        db.execute("CREATE TABLE IF NOT EXISTS effects(id INTEGER PRIMARY KEY, op TEXT, token TEXT UNIQUE, target INTEGER, operation TEXT)")
+        db.execute("CREATE TABLE IF NOT EXISTS effects(id INTEGER PRIMARY KEY, op TEXT, token TEXT UNIQUE, target INTEGER, operation TEXT, expires_at INTEGER)")
         with db:
-            row = db.execute("SELECT id, op, target FROM effects WHERE token=?", (key,)).fetchone()
+            row = db.execute("SELECT id, op, target, expires_at FROM effects WHERE token=?", (key,)).fetchone()
+            if row and clock and row[3] is not None and clock.now >= row[3]:
+                # Forget only the deduplication index. The operation remains queryable.
+                db.execute("UPDATE effects SET token=NULL WHERE id=?", (row[0],))
+                event(root, f"{step} / expired #{row[0]} at {row[3]} ms, replay at {clock.now} ms")
+                row = None
             if row:
-                if row[1:] != (step, target):
+                if row[1:3] != (step, target):
                     raise ValueError("same key with different intent")
                 event(root, f"{step} / reused #{row[0]}")
                 return row[0]
-            ref = db.execute("INSERT INTO effects(op,token,target,operation) VALUES(?,?,?,?)", (step, key, target, operation)).lastrowid
+            expiry = clock.now + clock.ttl if clock and key is not None else None
+            ref = db.execute("INSERT INTO effects(op,token,target,operation,expires_at) VALUES(?,?,?,?,?)",
+                             (step, key, target, operation, expiry)).lastrowid
             if cut == step + ".before_commit":
                 event(root, f"{step} / rollback")
                 raise DropResponse
@@ -61,7 +88,7 @@ def lookup(root, operation, step, target):
 
 
 @contextmanager
-def tools(root, contract, cut, lookup_enabled=True, replica=None):
+def tools(root, contract, cut, lookup_enabled=True, replica=None, clock=None):
     schedule = (cut,) if isinstance(cut, str) else cut
     faults = {point.partition(".")[0]: point for point in schedule}
 
@@ -84,12 +111,14 @@ def tools(root, contract, cut, lookup_enabled=True, replica=None):
                 if (step == "ticket" and target is not None) or (step == "notify" and type(target) is not int):
                     return self.send_error(400)
                 if self.path == "/status":
+                    if clock:
+                        clock.observe(data.get("at_ms", 0))
                     reply = lookup(root, key, step, target) if lookup_enabled and key else {"status": "unknown"}
                     if replica is not None:
                         reply = observe(reply, replica, data.get("at_ms", 0))
                 else:
                     ref = tool(root, step, key if contract == "dedupe" else None, target,
-                               faults.get(step, ""), operation=key)
+                               faults.get(step, ""), operation=key, clock=clock)
                     reply = {"ref": ref}
             except DropResponse:
                 del faults[step]
