@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 
-from bundle import PAGES, package
+from scripts.bundle import PAGES, package
 from resumeprobe import __version__
 
 

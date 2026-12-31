@@ -1,8 +1,10 @@
-# ResumeProbe 1.1
+![ResumeProbe · 响应丢失后，直接重试会重复建单，查询状态可以找回原工单](assets/recovery.svg)
+
+**[下载离线演示](https://github.com/bibada/resumeprobe/releases/download/v1.1.0/resumeprobe-1.1.0-demo.zip)**　·　[English](../README.md)　·　[SDK 与命令行](GUIDE.md)　·　[实验设计](EXPERIMENTS.md)　·　[版本发布](RELEASE.md)
 
 [![Recovery checks](https://github.com/bibada/resumeprobe/actions/workflows/test.yml/badge.svg)](https://github.com/bibada/resumeprobe/actions/workflows/test.yml)
 
-测试 Agent 崩溃恢复后是否重复写入。实验使用本地 HTTP 服务、独立的 SQLite 业务记录和可中断的 Python 工作进程。
+**ResumeProbe 用来测试 Agent 崩溃恢复后会不会重复写入。** 工单已创建，响应却在途中丢失。工作进程以退出码 73 结束。新进程恢复任务后，程序会核对 SQLite 里的每条写入，连通知究竟指向哪张工单也一起检查。
 
 ## 三分钟体验
 
@@ -11,7 +13,7 @@
 解压整个 ZIP，打开 **index.html**，切换到中文。选择「服务端忽略去重键」，依次点击「复用稳定键」和「先查状态」，
 查看工单数量如何变化。页面下方还可以打开 LangGraph 的 64 组对照和 9 组本地模拟评测。回放无需安装 Python。
 
-在源码根目录运行以下命令，无需模型密钥。
+从源码运行需要 Python 3.10 或更高版本。Windows 用户可双击 [Quickstart.cmd](../scripts/windows/Quickstart.cmd)，也可以在仓库根目录执行以下命令。两种方式都不需要模型密钥。
 
 ```console
 python -m resumeprobe --compare --adaptive
@@ -21,13 +23,24 @@ python -m resumeprobe --compare --adaptive
 
 ## 原生检查点能防止重复写入吗？
 
+服务端已经写入、客户端还没保存进度时，检查点里看不到这次写入。下面是[已验证的实验结果](https://github.com/bibada/resumeprobe/actions/runs/52924837113)。每格包含两种工具操作和四个中断位置，数字表示最终业务记录正确的用例数。
+
+| 恢复策略 | 服务端去重 | 服务端忽略去重键 |
+| :--- | :---: | :---: |
+| 仅检查点 | 4 / 8 | 4 / 8 |
+| 重启换键 | 4 / 8 | 4 / 8 |
+| 复用稳定键 | **8 / 8** | 4 / 8 |
+| 先查询写入状态 | **8 / 8** | **8 / 8** |
+
+先查询策略依赖可靠的状态接口。若无法确认写入结果，程序会暂停。表中数字只能描述这些固定场景，不能推算生产环境的成功率。
+
 以下命令运行 64 组配对实验，覆盖 report 和 report/native 下的默认报告。
 
 ```console
 python -m pip install ".[langgraph]"
 python -m resumeprobe
 python -m resumeprobe --native
-python verify_native.py
+python -m scripts.verify_native
 ```
 
 打开 `report/native/paired.html`，或从上方 CI 徽章进入最新成功的运行记录，下载 **native-checkpoints**。
@@ -44,7 +57,7 @@ python verify_native.py
 ```console
 python -m pip install ".[langgraph]"
 python -m resumeprobe --langgraph --compare --adaptive
-python -m unittest -v test_langgraph
+python -m unittest -v tests.test_langgraph
 ```
 
 打开 `report/langgraph/compare/index.html`。在同目录的 `runs.json` 中找到
@@ -73,13 +86,16 @@ python -m resumeprobe batch examples/deepseek.json --policies checkpoint stable_
 
 ## 实验入口
 
+所有启动器都在 [scripts/windows](../scripts/windows/) 下。原来的 `python probe.py` 命令改为 `python -m resumeprobe`，合并报告使用 `python -m resumeprobe report`。
+
 | Windows 入口 | 用途 |
 |---|---|
-| PolicyLab.cmd | 建单训练、通知测试，比较手写规则 |
-| DelayLab.cmd | 观察数据过期如何影响重试 |
-| RiskLab.cmd | 比较固定阈值、审计、告警和组合策略 |
-| DeepSeek.cmd | 单次真实模型实验，最多 3 次付费调用 |
-| DeepSeek-Compare.cmd | 三种策略对照，最多 9 次付费调用 |
+| [Quickstart.cmd](../scripts/windows/Quickstart.cmd) | 比较四种恢复策略，不调用模型 |
+| [PolicyLab.cmd](../scripts/windows/PolicyLab.cmd) | 建单训练、通知测试，比较手写规则 |
+| [DelayLab.cmd](../scripts/windows/DelayLab.cmd) | 观察数据过期如何影响重试 |
+| [RiskLab.cmd](../scripts/windows/RiskLab.cmd) | 比较固定阈值、审计、告警和组合策略 |
+| [DeepSeek.cmd](../scripts/windows/DeepSeek.cmd) | 单次真实模型实验，最多 3 次付费调用 |
+| [DeepSeek-Compare.cmd](../scripts/windows/DeepSeek-Compare.cmd) | 三种策略对照，最多 9 次付费调用 |
 
 模型启动器隐藏输入 API Key，凭据仅供进程使用。默认实验、SDK 示例与公开演示均不需要密钥。若接入自己的决策函数，调用方自行控制外部服务费用。
 
@@ -87,4 +103,4 @@ python -m resumeprobe batch examples/deepseek.json --policies checkpoint stable_
 
 完成要求只有一张工单和一条指向该工单的通知。暂停表示系统无法确认执行结果，即使服务端恰好已提交也不计为完成。实验中的精确查询假设没有并发在途写入。时间阈值是模拟研究选项，默认恢复路径要求明确确认。
 
-[SDK 与命令行](README.md) · [技术报告](EXPERIMENTS.md) · [发布与复现](RELEASE.md)
+[SDK 与命令行](GUIDE.md) · [技术报告](EXPERIMENTS.md) · [发布与复现](RELEASE.md)

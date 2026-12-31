@@ -11,15 +11,15 @@ python -m pip install ".[langgraph]"
 python -m unittest -v
 python -m resumeprobe
 python -m resumeprobe --native
-python verify_native.py
-python policy_lab.py
-python uncertainty.py
-python risk_lab.py
-python make_site.py --native
-node check_site.cjs --native
+python -m scripts.verify_native
+python -m experiments.policy_lab
+python -m experiments.uncertainty
+python -m experiments.risk_lab
+python -m scripts.make_site --native
+node scripts/check_site.cjs --native
 python -m pip wheel . --no-deps --wheel-dir dist
-python check_wheel.py
-python bundle.py
+python -m scripts.check_wheel
+python -m scripts.bundle
 ```
 
 The site builder verifies the scripted and native experiments and generates a new batch with a loopback fixture. It writes seven pages to dist/site-full. The wheel check installs into a temporary environment and exercises the CLI, a zero-call batch preview and the SDK adapter outside the source checkout. The site check exercises 16 replay states with a minimal DOM stub. It does not assess browser layout.

@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from verify import verify
+from scripts.verify import verify
 from resumeprobe.reporting import render
 
 

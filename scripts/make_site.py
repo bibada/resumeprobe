@@ -3,12 +3,12 @@ import argparse
 from pathlib import Path
 import json
 
-from verify import verify
-from verify_delay import audit
-from verify_risk import check
-from policy_lab import report
-from demo_batch import build_batch
-from verify_native import compare
+from scripts.verify import verify
+from scripts.verify_delay import audit
+from scripts.verify_risk import check
+from experiments.policy_lab import report
+from scripts.demo_batch import build_batch
+from scripts.verify_native import compare
 from resumeprobe.reporting import render
 
 
@@ -32,7 +32,7 @@ def build(native=False):
     demo = [r for r in runs if r["cut"] == "ticket.lost_ack"]
     if len(demo) != 8 or any(r["mode"] != "scripted" for r in demo):
         raise ValueError("Invalid demo slice")
-    template = Path("site.html").read_text(encoding="utf8")
+    template = Path(__file__).with_name("site.html").read_text(encoding="utf8")
     payload = json.dumps(demo).replace("<", "\\u003c")
     template = template.replace("__NATIVE__", json.dumps(native))
     (out / "index.html").write_text(template.replace("__CASES__", payload), encoding="utf8")

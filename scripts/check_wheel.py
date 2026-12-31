@@ -9,7 +9,7 @@ from resumeprobe import __version__
 
 
 def main():
-    root = Path(__file__).resolve().parent
+    root = Path(__file__).resolve().parents[1]
     wheel = root / f"dist/resumeprobe-{__version__}-py3-none-any.whl"
     with tempfile.TemporaryDirectory() as tmp:
         cwd = Path(tmp)
