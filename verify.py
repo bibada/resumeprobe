@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 
-def verify(folder):
+def verify(folder, mode="scripted"):
     rows = json.loads((folder / "runs.json").read_text(encoding="utf8"))
     page = (folder / "index.html").read_text(encoding="utf8")
     embedded = page.split("const runs=", 1)[1].split(";\n", 1)[0]
@@ -26,11 +26,12 @@ def verify(folder):
             ledger.append([3, "notify", 1])
         if row["effects"] != ledger or row["ok"] != (not duplicate):
             raise ValueError(case)
-        if row["trace"].count("EXIT 73 / restart") != 1 or row["mode"] != "scripted":
+        if row["trace"].count("EXIT 73 / restart") != 1 or row["mode"] != mode:
             raise ValueError(case)
     if expected:
         raise ValueError(expected)
     print("Verified 64 crash cases, exact ledgers and embedded report")
+    return rows
 
 
 if __name__ == "__main__":

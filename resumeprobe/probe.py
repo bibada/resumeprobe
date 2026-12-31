@@ -38,6 +38,11 @@ def reconcile(root, state, task, done, url, deadline=None):
     if not pending:
         return
     step, key = pending
+    if step in done:
+        # A native graph checkpoint may have committed since the intent was logged.
+        with state:
+            state.execute("DELETE FROM pending WHERE task=?", (task,))
+        return
     def read(ms):
         try:
             return post(url.rsplit("/", 1)[0] + "/status",
@@ -64,7 +69,8 @@ def worker(root, policy, attempt, url, cut="", mode="scripted", task="case-42"):
     with closing(sqlite3.connect(root / "worker.db")) as state:
         state.execute("CREATE TABLE IF NOT EXISTS progress(task TEXT, op TEXT, ref INTEGER, PRIMARY KEY(task,op))")
         state.execute("CREATE TABLE IF NOT EXISTS pending(task TEXT PRIMARY KEY, op TEXT, token TEXT)")
-        done = dict(state.execute("SELECT op,ref FROM progress WHERE task=?", (task,)))
+        native = mode == "native"
+        done = {} if native else dict(state.execute("SELECT op,ref FROM progress WHERE task=?", (task,)))
         recovery = policy
         if policy == "learned" and state.execute("SELECT 1 FROM pending WHERE task=?", (task,)).fetchone():
             recovery = (root / "action").read_text(encoding="utf8")
@@ -72,16 +78,25 @@ def worker(root, policy, attempt, url, cut="", mode="scripted", task="case-42"):
             if recovery == "hold":
                 event(root, "recovery / unknown, hold")
                 raise SystemExit(HELD)
-        if recovery == "adaptive":
+        def recover():
+            if recovery != "adaptive":
+                return
             config = root / "deadline"
             deadline = json.loads(config.read_text()) if config.exists() else None
             reconcile(root, state, task, done, url, deadline)
+
+        if not native:
+            recover()
 
         def record(usage, ms):
             with (root / "usage").open("a", encoding="utf8") as log:
                 print(json.dumps(dict(usage, ms=ms)), file=log)
 
         def execute(step):
+            if native and step in done:
+                # Reconciliation confirmed the pending node's external write.
+                event(root, f"native / reuse confirmed {step}")
+                return
             event(root, f"{mode} / {step}")
             key = None if policy == "checkpoint" else json.dumps([task, step, attempt if policy == "new_key" else 0])
             if policy in ("adaptive", "learned"):
@@ -97,11 +112,19 @@ def worker(root, policy, attempt, url, cut="", mode="scripted", task="case-42"):
             event(root, f"{step} / received #{ref}")
             if cut == step + ".before_checkpoint":
                 os._exit(CRASH)
-            save(state, task, step, ref)
             done[step] = ref
+            if native:
+                return
+            save(state, task, step, ref)
             event(root, f"{step} / saved #{ref}")
             if cut == step + ".after_checkpoint":
                 os._exit(CRASH)
+        if native:
+            from .graph import run_native
+            event(root, f"native / start attempt {attempt}")
+            if run_native(root, task, attempt, cut, done, execute, recover):
+                os._exit(CRASH)
+            return
         if mode == "langgraph":
             from .graph import run_graph
             event(root, f"langgraph / start attempt {attempt}")
@@ -200,6 +223,7 @@ def main():
     parser.add_argument("--out", type=Path)
     engine = parser.add_mutually_exclusive_group()
     engine.add_argument("--langgraph", action="store_true", help="Execute tool nodes in a LangGraph worker")
+    engine.add_argument("--native", action="store_true", help="Resume LangGraph from its own SQLite checkpoints")
     engine.add_argument("--model", action="store_true", help="Use a configured Chat Completions endpoint")
     parser.add_argument("--adaptive", action="store_true", help="Include reconciliation in model or comparison runs")
     selection = parser.add_mutually_exclusive_group()
@@ -213,11 +237,11 @@ def main():
     if args.model and not all(os.getenv(k) for k in ("PROBE_MODEL", "PROBE_ENDPOINT")):
         parser.error("Set PROBE_MODEL and PROBE_ENDPOINT first")
     mode = "model" if args.model else "scripted"
-    if args.langgraph:
+    if args.langgraph or args.native:
         from importlib.util import find_spec
-        if find_spec("langgraph") is None:
+        if find_spec("langgraph") is None or (args.native and find_spec("langgraph.checkpoint.sqlite") is None):
             parser.error('Install the optional runtime with python -m pip install ".[langgraph]"')
-        mode = "langgraph"
+        mode = "native" if args.native else "langgraph"
     policies = POLICIES + ("adaptive",) if args.adaptive or not (args.model or args.compare) else POLICIES
     cases = itertools.product(CONTRACTS, policies, STEPS, CUTS)
     if args.compare:
@@ -225,8 +249,8 @@ def main():
     elif args.model and not args.full:
         cases = [("dedupe", "adaptive" if args.adaptive else "stable_key", "ticket", "lost_ack")]
     out = args.out or Path("report-model" if args.model else "report")
-    if args.langgraph and not args.out:
-        out = out / "langgraph"
+    if (args.langgraph or args.native) and not args.out:
+        out = out / mode
     if args.compare and not args.out:
         out = out / "compare"
     out.mkdir(exist_ok=True, parents=True)
