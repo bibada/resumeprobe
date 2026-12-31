@@ -21,6 +21,29 @@ python -m resumeprobe --compare --adaptive
 
 Open `report/compare/index.html`. This command uses no provider account. Run `python -m resumeprobe` for all 64 scripted cases. Use a separate `--out` directory to keep a run.
 
+## Run the same crash inside LangGraph
+
+From the current checkout, install the optional runtime and run the four-policy comparison.
+No API key is needed.
+
+```console
+python -m pip install ".[langgraph]"
+python -m resumeprobe --langgraph --compare --adaptive
+python -m unittest -v test_langgraph
+```
+
+Open `report/langgraph/compare/index.html`. In `runs.json`, look for
+`EXIT 73 / restart` between two graph starts. Count the committed tickets in
+`effects` and check which ticket the notification references. With server deduplication,
+the expected ticket counts are 2 for checkpoint only, 2 for a fresh key, 1 for a stable
+key and 1 for reconciliation. A duplicate is an intentional negative control.
+
+The worker runs a real two-node StateGraph and dies inside the HTTP tool node.
+On restart a fresh graph routes from ResumeProbe's SQLite progress after any
+pending write is reconciled. This tests external effects, not LangGraph's native
+checkpointer. Run `python -m resumeprobe --langgraph` to include services that ignore
+keys and all eight interruption points. [CI and downloadable comparison](https://github.com/bibada/resumeprobe/actions/workflows/test.yml)
+
 ## Try the SDK
 
 ```python

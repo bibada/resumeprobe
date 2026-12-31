@@ -1,5 +1,23 @@
 # ResumeProbe 1.0
 
+## 在 LangGraph 节点中复现重复写入
+
+在当前源码目录运行以下命令，无需模型密钥。
+
+```console
+python -m pip install ".[langgraph]"
+python -m resumeprobe --langgraph --compare --adaptive
+python -m unittest -v test_langgraph
+```
+
+打开 `report/langgraph/compare/index.html`。在同目录的 `runs.json` 中找到
+`EXIT 73 / restart`，检查重启前后两次图启动记录，再看 `effects` 中创建了几张工单、通知指向哪一张。
+当服务端支持去重时，仅保存检查点和重启换键预计各产生两张工单，复用稳定键和先查询状态预计各产生一张。
+
+工作进程在 StateGraph 的工具节点内退出。新进程按策略处理未确认的写入，再根据 ResumeProbe 的 SQLite 进度选择入口。
+这里检验的是外部工具写入结果，未使用 LangGraph 原生检查点。运行 `python -m resumeprobe --langgraph`
+可覆盖两种服务端行为和八个中断点。[查看 CI 和对照报告](https://github.com/bibada/resumeprobe/actions/workflows/test.yml)
+
 测试 Agent 进程崩溃重启后是否重复写入。实验使用本地 HTTP 服务、独立的 SQLite 业务记录和可中断的 Python 工作进程。
 
 ## 三分钟体验

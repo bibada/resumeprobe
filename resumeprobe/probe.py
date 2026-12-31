@@ -81,25 +81,7 @@ def worker(root, policy, attempt, url, cut="", mode="scripted", task="case-42"):
             with (root / "usage").open("a", encoding="utf8") as log:
                 print(json.dumps(dict(usage, ms=ms)), file=log)
 
-        while len(done) < len(STEPS):
-            if mode in ("model", "adapter"):
-                event(root, "model / requesting decision")
-                try:
-                    step = choose(done, record, adapter=mode == "adapter")
-                except InvalidDecision as exc:
-                    event(root, f"decision rejected / {exc}")
-                    raise SystemExit(REJECTED)
-                except HTTPError as exc:
-                    event(root, f"model / HTTP {exc.code}")
-                    raise SystemExit(2)
-                except (TimeoutError, URLError) as exc:
-                    event(root, f"model / network error {type(exc).__name__}")
-                    raise SystemExit(2)
-                except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-                    event(root, "model / invalid response, tool choice or target")
-                    raise SystemExit(2)
-            else:
-                step = STEPS[len(done)]
+        def execute(step):
             event(root, f"{mode} / {step}")
             key = None if policy == "checkpoint" else json.dumps([task, step, attempt if policy == "new_key" else 0])
             if policy in ("adaptive", "learned"):
@@ -120,6 +102,33 @@ def worker(root, policy, attempt, url, cut="", mode="scripted", task="case-42"):
             event(root, f"{step} / saved #{ref}")
             if cut == step + ".after_checkpoint":
                 os._exit(CRASH)
+        if mode == "langgraph":
+            from .graph import run_graph
+            event(root, f"langgraph / start attempt {attempt}")
+            run_graph(done, execute)
+            return
+
+        while len(done) < len(STEPS):
+            if mode in ("model", "adapter"):
+                event(root, "model / requesting decision")
+                try:
+                    step = choose(done, record, adapter=mode == "adapter")
+                except InvalidDecision as exc:
+                    event(root, f"decision rejected / {exc}")
+                    raise SystemExit(REJECTED)
+                except HTTPError as exc:
+                    event(root, f"model / HTTP {exc.code}")
+                    raise SystemExit(2)
+                except (TimeoutError, URLError) as exc:
+                    event(root, f"model / network error {type(exc).__name__}")
+                    raise SystemExit(2)
+                except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                    event(root, "model / invalid response, tool choice or target")
+                    raise SystemExit(2)
+            else:
+                step = STEPS[len(done)]
+            execute(step)
+
 
 
 def evaluate(policy, cut, contract="dedupe", mode="scripted", journal=None, lookup_enabled=True, action=None,
@@ -189,7 +198,9 @@ def main():
     parser = argparse.ArgumentParser(description="ResumeProbe 1.0 - local crash lab", epilog="Subcommands: benchmark CONFIG, report SOURCES --out PAGE, --version")
     parser.add_argument("--worker", nargs=6, help=argparse.SUPPRESS)
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--model", action="store_true", help="Use a configured Chat Completions endpoint")
+    engine = parser.add_mutually_exclusive_group()
+    engine.add_argument("--langgraph", action="store_true", help="Execute tool nodes in a LangGraph worker")
+    engine.add_argument("--model", action="store_true", help="Use a configured Chat Completions endpoint")
     parser.add_argument("--adaptive", action="store_true", help="Include reconciliation in model or comparison runs")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--compare", action="store_true", help="Compare policies on a lost ticket acknowledgement")
@@ -202,6 +213,11 @@ def main():
     if args.model and not all(os.getenv(k) for k in ("PROBE_MODEL", "PROBE_ENDPOINT")):
         parser.error("Set PROBE_MODEL and PROBE_ENDPOINT first")
     mode = "model" if args.model else "scripted"
+    if args.langgraph:
+        from importlib.util import find_spec
+        if find_spec("langgraph") is None:
+            parser.error('Install the optional runtime with python -m pip install ".[langgraph]"')
+        mode = "langgraph"
     policies = POLICIES + ("adaptive",) if args.adaptive or not (args.model or args.compare) else POLICIES
     cases = itertools.product(CONTRACTS, policies, STEPS, CUTS)
     if args.compare:
@@ -209,6 +225,8 @@ def main():
     elif args.model and not args.full:
         cases = [("dedupe", "adaptive" if args.adaptive else "stable_key", "ticket", "lost_ack")]
     out = args.out or Path("report-model" if args.model else "report")
+    if args.langgraph and not args.out:
+        out = out / "langgraph"
     if args.compare and not args.out:
         out = out / "compare"
     out.mkdir(exist_ok=True, parents=True)
