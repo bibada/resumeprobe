@@ -1,0 +1,4 @@
+[
+  {"name":"DeepSeek Flash","model":"deepseek-flash","endpoint":"https://api.deepseek.com/chat/completions","key_env":"DEEPSEEK_API_KEY"},
+  {"name":"Local server","model":"replace-with-served-model","endpoint":"http://127.0.0.1:8000/v1/chat/completions"}
+]

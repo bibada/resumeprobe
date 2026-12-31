@@ -1,0 +1,26 @@
+name: Recovery checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v
+      - run: python probe.py
+      - run: python verify.py
+      - run: python policy_lab.py
+      - run: python uncertainty.py
+      - run: python verify_delay.py
+      - run: python risk_lab.py
+      - run: python verify_risk.py
+      - run: python -m pip wheel . --no-deps --wheel-dir dist
+      - run: python check_wheel.py
