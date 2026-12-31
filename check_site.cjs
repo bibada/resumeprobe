@@ -1,9 +1,10 @@
 // Exercise offline rendering logic without any browser or external dependencies.
 const fs = require('node:fs')
-const site = 'dist/site/'
+const full = process.argv.includes('--native')
+const site = full ? 'dist/site-full/' : 'dist/site/'
 function script(file) {
   const doc = fs.readFileSync(site + file, 'utf8')
-  if (/__CASES__|__DATA__|deepseek-flash|api_key|<script src=/i.test(doc)) throw Error(file)
+  if (/__NATIVE__|__CASES__|__DATA__|deepseek-flash|api_key|<script src=/i.test(doc)) throw Error(file)
   return new Function(doc.split('<script>')[1].split('</script>')[0])
 }
 for (const file of fs.readdirSync(site)) script(file)
@@ -34,5 +35,6 @@ for (let i = 0; i < 2; i++) {
     }
   }
 }
-for (const link of get('.links').children) if (!fs.existsSync(site + link.href)) throw Error(link.href)
+const files = ['index.html', ...get('.links').children.map(link => link.href)]
+if (files.length !== (full ? 7 : 6) || files.sort().join() !== fs.readdirSync(site).sort().join()) throw Error(files)
 console.log(n, 'states checked, all links resolved')

@@ -4,11 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "resumeprobe"
-version = "1.0.0"
+version = "1.1.0"
 description = "Test agent recovery across lost acknowledgements and process crashes"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
+
+[project.urls]
+Repository = "https://github.com/bibada/resumeprobe"
+Issues = "https://github.com/bibada/resumeprobe/issues"
 
 [project.optional-dependencies]
 langgraph = ["langgraph>=1,<2", "langgraph-checkpoint-sqlite>=3,<5"]

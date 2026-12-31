@@ -1,10 +1,15 @@
-# ResumeProbe 1.0
+# ResumeProbe 1.1
 
 [![Recovery checks](https://github.com/bibada/resumeprobe/actions/workflows/test.yml/badge.svg)](https://github.com/bibada/resumeprobe/actions/workflows/test.yml)
 
 测试 Agent 崩溃恢复后是否重复写入。实验使用本地 HTTP 服务、独立的 SQLite 业务记录和可中断的 Python 工作进程。
 
 ## 三分钟体验
+
+[下载离线演示包](https://github.com/bibada/resumeprobe/releases/download/v1.1.0/resumeprobe-1.1.0-demo.zip) · [安装包与校验值](https://github.com/bibada/resumeprobe/releases/tag/v1.1.0)
+
+解压整个 ZIP，打开 **index.html**，切换到中文。选择「服务端忽略去重键」，依次点击「复用稳定键」和「先查状态」，
+查看工单数量如何变化。页面下方还可以打开 LangGraph 的 64 组对照和 9 组本地模拟评测。回放无需安装 Python。
 
 在源码根目录运行以下命令，无需模型密钥。
 

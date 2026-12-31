@@ -2,6 +2,8 @@
 
 [![Recovery checks](https://github.com/bibada/resumeprobe/actions/workflows/test.yml/badge.svg)](https://github.com/bibada/resumeprobe/actions/workflows/test.yml)
 
+[Offline demo ZIP](https://github.com/bibada/resumeprobe/releases/download/v1.1.0/resumeprobe-1.1.0-demo.zip) · [Python wheel and checksums](https://github.com/bibada/resumeprobe/releases/tag/v1.1.0)
+
 **Find out whether a tool-using agent repeats a write after a crash.**
 
 Python 3.10+ · Zero runtime dependencies · Offline by default · [简体中文](README.zh-CN.md) · [Experiment notes](EXPERIMENTS.md)
@@ -11,6 +13,12 @@ A ticket is saved, but its acknowledgement never reaches the agent. The process 
 ResumeProbe runs that failure against a local HTTP service, restarts a Python worker, and checks the resulting SQLite ledger. It also includes separate simulations for delayed replicas and changing service conditions.
 
 ## Run the demo
+
+Extract the entire demo ZIP and open **index.html**. Switch the service to
+**Server ignores keys**, then compare **Stable key** with **Check status**.
+Open the LangGraph report to inspect all 64 paired cases. The landing page is
+bilingual and the detailed reports are in Chinese. No API key or Python installation
+is needed for the replay.
 
 From the repository root, run the four-policy comparison without an API key.
 

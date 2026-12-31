@@ -5,11 +5,12 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from resumeprobe import __version__
 
 
 def main():
     root = Path(__file__).resolve().parent
-    wheel = root / "dist/resumeprobe-1.0.0-py3-none-any.whl"
+    wheel = root / f"dist/resumeprobe-{__version__}-py3-none-any.whl"
     with tempfile.TemporaryDirectory() as tmp:
         cwd = Path(tmp)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "PROBE_"))}
@@ -22,7 +23,13 @@ def main():
         bin_dir = cwd / "venv" / ("Scripts" if windows else "bin")
         python = bin_dir / ("python.exe" if windows else "python")
         run(sys.executable, "-m", "pip", "--python", python, "install", "--no-index", "--no-deps", wheel)
-        run(bin_dir / ("resumeprobe.exe" if windows else "resumeprobe"), "--version")
+        cli = bin_dir / ("resumeprobe.exe" if windows else "resumeprobe")
+        version = subprocess.check_output([cli, "--version"], cwd=cwd, env=env, text=True).strip()
+        if version != __version__:
+            raise ValueError("Unexpected installed version")
+        run(cli, "batch", root / "examples/deepseek.json", "--repeats", "3")
+        if (cwd / "report-model").exists():
+            raise ValueError("Preview created model output")
         run(python, "-m", "resumeprobe", "--compare", "--adaptive")
         run(python, root / "examples/adapter.py")
         for folder in ("compare", "adapter"):

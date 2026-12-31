@@ -227,7 +227,7 @@ def evaluate(policy, cut, contract="dedupe", mode="scripted", journal=None, look
 
 
 def main():
-    parser = argparse.ArgumentParser(description="ResumeProbe 1.0 - local crash lab", epilog="Subcommands: batch CONFIG, benchmark CONFIG, report SOURCES --out PAGE, --version")
+    parser = argparse.ArgumentParser(description="ResumeProbe - local crash lab", epilog="Subcommands: batch CONFIG, benchmark CONFIG, report SOURCES --out PAGE, --version")
     parser.add_argument("--worker", nargs=6, help=argparse.SUPPRESS)
     parser.add_argument("--out", type=Path)
     engine = parser.add_mutually_exclusive_group()
