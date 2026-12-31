@@ -27,6 +27,22 @@ REJECTED = 74
 HELD = 75
 
 
+def schedule_for(cut):
+    if isinstance(cut, str) and cut in {f"{s}.{c}" for s in STEPS for c in CUTS}:
+        return (cut,)
+    if isinstance(cut, (list, tuple)) and len(cut) == len(STEPS) and all(
+            point in [f"{step}.{boundary}" for boundary in CUTS]
+            for step, point in zip(STEPS, cut)):
+        return tuple(cut)
+    raise ValueError("Expected one interruption or a ticket interruption followed by a notify interruption")
+
+
+def ledger(root):
+    with closing(sqlite3.connect(root / "service.db")) as db:
+        created = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='effects'").fetchone()
+        return db.execute("SELECT id,op,target FROM effects ORDER BY id").fetchall() if created else []
+
+
 def save(state, task, step, ref):
     with state:
         state.execute("INSERT INTO progress VALUES(?,?,?)", (task, step, ref))
@@ -156,6 +172,10 @@ def worker(root, policy, attempt, url, cut="", mode="scripted", task="case-42"):
 
 def evaluate(policy, cut, contract="dedupe", mode="scripted", journal=None, lookup_enabled=True, action=None,
              replica=None, deadline=None, model_env=None, capture_errors=False):
+    schedule = schedule_for(cut)
+    if len(schedule) > 1 and (mode == "model" or policy == "learned"):
+        raise ValueError("Multiple interruptions require a local policy and decision source")
+    cut = "+".join(schedule)
     start = perf_counter()
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
@@ -168,14 +188,17 @@ def evaluate(policy, cut, contract="dedupe", mode="scripted", journal=None, look
         rejected = False
         held = False
         failure = None
-        with tools(root, contract, cut, lookup_enabled, replica) as url:
-            for attempt in range(2):
+        attempts = []
+        with tools(root, contract, schedule, lookup_enabled, replica) as url:
+            for attempt, point in enumerate((*schedule, "none")):
+                exit_code = None
                 try:
                     result = subprocess.run(
                         [sys.executable, "-m", "resumeprobe", "--worker", folder, policy, str(attempt),
-                         url, cut if not attempt else "none", mode], timeout=90,
+                         url, point, mode], timeout=90,
                         env=dict(os.environ, **model_env) if model_env else None,
                     )
+                    exit_code = result.returncode
                 except subprocess.TimeoutExpired:
                     event(root, "worker / timeout")
                     if capture_errors and mode == "model":
@@ -183,6 +206,8 @@ def evaluate(policy, cut, contract="dedupe", mode="scripted", journal=None, look
                         break
                     raise
                 finally:
+                    attempts.append(dict(attempt=attempt, planned_cut=point, exit_code=exit_code,
+                                         effects=ledger(root)))
                     if journal:
                         events = root / "events"
                         trace = events.read_text(encoding="utf8") if events.exists() else ""
@@ -196,13 +221,11 @@ def evaluate(policy, cut, contract="dedupe", mode="scripted", journal=None, look
                 if result.returncode == 2 and capture_errors and mode == "model":
                     failure = "model request failed"
                     break
-                if result.returncode != (CRASH if not attempt else 0):
+                if result.returncode != (CRASH if point != "none" else 0):
                     raise RuntimeError(f"{policy} at {cut}, attempt {attempt}: unexpected exit {result.returncode}")
-                if not attempt:
+                if result.returncode == CRASH:
                     event(root, "EXIT 73 / restart")
-        with closing(sqlite3.connect(root / "service.db")) as db:
-            created = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='effects'").fetchone()
-            effects = db.execute("SELECT id,op,target FROM effects ORDER BY id").fetchall() if created else []
+        effects = attempts[-1]["effects"]
         ok = not failure and not held and not rejected and len(effects) == 2 and effects[0][1:] == ("ticket", None) and effects[1][1:] == ("notify", effects[0][0])
         trace = (root / "events").read_text(encoding="utf8").splitlines()
         findings = ["unknown outcome / held"] if held else []
@@ -222,7 +245,7 @@ def evaluate(policy, cut, contract="dedupe", mode="scripted", journal=None, look
         calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
         return dict(metrics=summarize(calls, round((perf_counter()-start)*1000)), held=held,
                     policy=policy, contract=contract, mode=mode, cut=cut, ok=ok, effects=effects,
-                    restarted="EXIT 73 / restart" in trace, findings=findings, trace=trace)
+                    restarted="EXIT 73 / restart" in trace, attempts=attempts, findings=findings, trace=trace)
 
 
 
@@ -238,11 +261,20 @@ def main():
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--compare", action="store_true", help="Compare policies on a lost ticket acknowledgement")
     selection.add_argument("--full", action="store_true", help="Run all baseline cases with the model")
+    selection.add_argument("--sequence", nargs=2, metavar=("TICKET_CUT", "NOTIFY_CUT"),
+                           help="Crash twice, e.g. ticket.lost_ack notify.lost_ack (offline only)")
     args = parser.parse_args()
     if args.worker:
         folder, policy, attempt, url, cut, mode = args.worker
         worker(Path(folder), policy, int(attempt), url, cut, mode)
         return
+    if args.sequence:
+        if args.model:
+            parser.error("--sequence does not support --model")
+        try:
+            schedule_for(args.sequence)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.model and not all(os.getenv(k) for k in ("PROBE_MODEL", "PROBE_ENDPOINT")):
         parser.error("Set PROBE_MODEL and PROBE_ENDPOINT first")
     mode = "model" if args.model else "scripted"
@@ -256,24 +288,31 @@ def main():
             parser.error('Install the optional runtime with python -m pip install ".[langgraph]"')
         mode = "native" if args.native else "langgraph"
     policies = POLICIES + ("adaptive",) if args.adaptive or not (args.model or args.compare) else POLICIES
-    cases = itertools.product(CONTRACTS, policies, STEPS, CUTS)
+    cuts = [f"{s}.{c}" for s in STEPS for c in CUTS]
+    contracts = CONTRACTS
     if args.compare:
-        cases = [("dedupe", p, "ticket", "lost_ack") for p in policies]
+        contracts, cuts = ("dedupe",), ["ticket.lost_ack"]
+    elif args.sequence:
+        cuts = [args.sequence]
     elif args.model and not args.full:
-        cases = [("dedupe", "adaptive" if args.adaptive else "stable_key", "ticket", "lost_ack")]
+        contracts, cuts = ("dedupe",), ["ticket.lost_ack"]
+        policies = ("adaptive" if args.adaptive else "stable_key",)
     out = args.out or Path("report-model" if args.model else "report")
     if (args.langgraph or args.native) and not args.out:
         out = out / mode
     if args.compare and not args.out:
         out = out / "compare"
+    if args.sequence and not args.out:
+        out = out / "sequence" / "+".join(args.sequence)
     out.mkdir(exist_ok=True, parents=True)
     rows = []
-    for contract, policy, step, cut in cases:
+    for contract, policy, cut in itertools.product(contracts, policies, cuts):
         journal = out / "status.txt"
-        print(f"Running {contract} / {policy} / {step}.{cut}", flush=True)
-        journal.write_text(f"Starting {policy} / {step}.{cut}", encoding="utf8")
+        label = "+".join(schedule_for(cut))
+        print(f"Running {contract} / {policy} / {label}", flush=True)
+        journal.write_text(f"Starting {policy} / {label}", encoding="utf8")
         try:
-            row = evaluate(policy, f"{step}.{cut}", contract, mode, journal)
+            row = evaluate(policy, cut, contract, mode, journal)
         except (RuntimeError, subprocess.TimeoutExpired) as exc:
             print(journal.read_text(encoding="utf8"), file=sys.stderr)
             raise SystemExit(f"Run interrupted. See {journal} ({type(exc).__name__})")

@@ -44,3 +44,22 @@ assert.equal(table.rows[1].children[8].textContent,0)
 assert.equal(table.rows[1].children[9].textContent,'—')
 assert.equal(details.open,false)
 assert.match(budget.textContent,/3 \/ 4/)
+const historyBox = {children:[],replaceChildren(){this.children=[]},append(b){this.children.push(b)}}
+const snapshot = {}
+const timelineDoc = {createElement:()=>({append(){},setAttribute(){}}),
+  querySelector:s=>({'#attempts':historyBox,'#snapshot':snapshot,'#history':panel})[s]}
+const timeline = new Function('document','runs',js.split('const runs=__DATA__;')[1].split('function select(')[0]+';return timeline')(timelineDoc,[])
+timeline({attempts:[
+  {attempt:0,planned_cut:'ticket.before_commit',exit_code:73,effects:[]},
+  {attempt:1,planned_cut:'notify.lost_ack',exit_code:73,effects:ref.effects},
+  {attempt:2,planned_cut:'none',exit_code:0,effects:[...ref.effects,[3,'notify',1]]}
+]})
+assert.match(snapshot.textContent,/#3/)
+historyBox.children[1].onclick()
+assert.match(snapshot.textContent,/#2/)
+assert.doesNotMatch(snapshot.textContent,/#3/)
+historyBox.children[0].onclick()
+assert.match(snapshot.textContent,/无提交记录/)
+timeline(ref)
+assert.equal(panel.hidden,true)
+assert.equal(snapshot.textContent,'')

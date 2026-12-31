@@ -3,6 +3,21 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  sequences:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install ".[langgraph]"
+      - run: python -m experiments.sequence --native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: double-crash-matrix
+          path: report/sequence/matrix/
+          if-no-files-found: error
   langgraph:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -65,7 +80,7 @@ jobs:
       - run: python -m pip wheel . --no-deps --wheel-dir dist
       - run: python -m scripts.check_wheel
   release:
-    needs: [test, langgraph]
+    needs: [test, langgraph, sequences]
     if: >-
       github.event_name == 'push' && github.repository == 'bibada/resumeprobe' &&
       github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release ResumeProbe v1.1.0'

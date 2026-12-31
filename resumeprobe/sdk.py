@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler
 import json
 from pathlib import Path
 
-from .probe import CONTRACTS, CUTS, POLICIES, STEPS, evaluate
+from .probe import CONTRACTS, POLICIES, evaluate, schedule_for
 from .reporting import render
 from .service import serve
 
@@ -43,8 +43,7 @@ def run_case(policy="stable_key", cut="ticket.lost_ack", contract="dedupe", *,
     """Replay one isolated case. A supplied decision callback lives in the supervisor."""
     if policy not in (*POLICIES, "adaptive") or contract not in CONTRACTS:
         raise ValueError("Unknown policy or service contract")
-    if cut not in {f"{s}.{c}" for s in STEPS for c in CUTS}:
-        raise ValueError("Unknown interruption point")
+    schedule_for(cut)
     if deadline is not None and (policy != "adaptive" or deadline not in (0, 100, 350, 1000)):
         raise ValueError("Retry threshold requires adaptive and a supported virtual time")
     options = dict(lookup_enabled=lookup, replica=replica, deadline=deadline)

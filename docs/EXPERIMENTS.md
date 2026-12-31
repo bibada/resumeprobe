@@ -122,7 +122,7 @@ The smoke case uses stable keys and a dropped ticket acknowledgement. A successf
 - `resumeprobe/agent.py` 发送工具选择请求并校验返回值。
 - `scripts/verify.py` 逐项校验完整矩阵的业务记录和报告数据。
 
-实验只覆盖单机、串行、一次重启、每种操作各执行一次的工作流。多次有意执行同类操作需要独立的逻辑操作编号。尚未覆盖并发写入、键过期、主机断电或真实模型能力评分。
+实验只覆盖单机串行工作流，目标是建单和通知各执行一次。默认矩阵重启一次，双故障矩阵在建单和通知阶段各重启一次。多次有意执行同类操作需要独立的逻辑操作编号。尚未覆盖并发写入、键过期、主机断电或真实模型能力评分。
 
 Related work: [Ambiguous Tool Outcome Recovery](https://github.com/MHKhan50/ambiguous-tool-outcome-recovery).
 

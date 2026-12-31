@@ -12,15 +12,21 @@ button:hover,button[aria-pressed=true]{outline:2px solid white}nav{justify-conte
 article{align-items:start}main,aside{flex:1;min-width:min(300px,100%)}pre{font:14px/1.65 monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:#c4dbe5}
 #stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:20px 0}strong{display:block;font-size:24px;color:white}
 #stats div{padding:13px 16px;background:#172936;border-radius:10px;color:#9fb5c3}summary{cursor:pointer}footer{font-size:13px}
+#attempts{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+#attempts button{flex:1;min-width:140px;text-align:left}
+#attempts button[aria-pressed=true]{background:#17463f}
+#attempts small{display:block;margin-top:4px;letter-spacing:0}
+#snapshot{border-left:3px solid #75e5c0;padding-left:12px}
 </style>
 <header>RESUMEPROBE　/　RECOVERY LAB　1.1<select aria-label="实验数据" id="source"></select></header>
 <h1>故障恢复对照实验</h1>
-<p>创建工单 → 通知负责人。每个用例计划中断一次，按服务端最终记录判定。</p>
+<p>创建工单 → 通知负责人。选择故障与策略，查看每次退出后的记录。通过条件以最终业务记录为准。</p>
 <section id="batch" hidden><small>批量评测 · 按模型与策略汇总</small><p id="budget"></p><div class="scroll"><table id="totals"></table></div><p>重复写入可与其他结果重叠。P95 按已收到的响应计算，任一请求缺少用量时总 Token 显示为 —。</p></section>
 <details open id="allruns"><summary>各批次结果 · 通过数 / 已运行数</summary><div class="scroll"><table id="overview"></table></div></details>
 <nav></nav><div id="stats"></div>
 <section><small>01 / 选择退出位置与恢复策略</small><div class="scroll"><table id="matrix"></table></div></section>
-<article><main><small id="label"></small><h3>进程事件</h3><pre id="log"></pre></main><aside><small>02 / 核验结果</small><h3 id="result"></h3><pre id="effects"></pre><p id="why"></p><hr><h3>当前用例</h3><pre id="usage"></pre></aside></article>
+<section id="history" hidden><small>进程时间线 · 选择一次退出查看当时的业务记录</small><div id="attempts"></div><pre id="snapshot" aria-live="polite"></pre></section>
+<article><main><small id="label"></small><h3>进程事件</h3><pre id="log"></pre></main><aside><small>02 / 最终核验结果</small><h3 id="result"></h3><pre id="effects"></pre><p id="why"></p><hr><h3>当前用例</h3><pre id="usage"></pre></aside></article>
 <section id="paired" hidden><small>03 / 同一故障、策略和服务端行为</small><div class="scroll"><table id="peers"></table></div></section>
 <footer>通过条件为恰好一张工单和一条指向它的通知。先查询策略依赖权威状态接口。不同批次可能覆盖不同场景，请比较相同条件。— 表示数据缺失或不适用。费用按配置单价估算。</footer>
 <script>
@@ -52,13 +58,43 @@ function peers(r){
   for(const value of [name(x),action||(i<0?'未重启':'无后续操作'),count('ticket')+' / '+count('notify'),x===r?'当前记录':same?'业务记录相同':'业务记录不同'])tr.insertCell().textContent=value;
  }
 }
+function cutName(cut){
+ return cut.split('+').map(point=>{
+  const [op,pos]=point.split('.');
+  return (op==='ticket'?'工单':'通知')+' / '+positions[pos];
+ }).join(' → ');
+}
+function ledgerText(effects){
+ return effects.map(([id,op,target])=>'#'+id+(op==='ticket'?' 创建工单':' 通知 → 工单 #'+target)).join('\n')||'无提交记录';
+}
+function timeline(r){
+ const box=$('#attempts');
+ box.replaceChildren();
+ $('#snapshot').textContent='';
+ $('#history').hidden=!r.attempts?.length;
+ let previous=0;
+ for(const a of r.attempts||[]){
+  const title=a.attempt===0?'初次执行':'重启 '+a.attempt;
+  const state=({0:'完成',73:'故障退出',74:'拒绝决策',75:'暂停',null:'超时'})[a.exit_code]||'执行异常';
+  const button=el('button',box,title+' · '+state);
+  el('small',button,'累计 '+a.effects.length+' 条 · 新增 '+(a.effects.length-previous)+' 条');
+  previous=a.effects.length;
+  button.onclick=()=>{
+   for(const child of box.children)child.setAttribute('aria-pressed',child===button);
+   const detail=a.exit_code===73?cutName(a.planned_cut):state;
+   $('#snapshot').textContent=title+' · '+detail+'\n'+ledgerText(a.effects);
+  };
+ }
+ if(box.children.length)box.children[box.children.length-1].onclick();
+}
 function select(b,r){
+ timeline(r);
  peers(r);
  pressed(b,'#matrix button');
  $('#label').textContent=policies[r.policy]+' / '+r.cut;
  $('#log').textContent=r.trace.join('\n');
  $('#result').textContent=r.held?'已暂停，需核实':r.ok?'业务记录正确':'未通过';
- $('#effects').textContent=r.effects.map(([id,op,target])=>'#'+id+(op==='ticket'?' 创建工单':' 通知 → 工单 #'+target)).join('\n')||'无提交记录';
+ $('#effects').textContent=ledgerText(r.effects);
  const reasons={'no key':'没有去重键','server ignores key':'服务端忽略去重键','key changed on restart':'重启后换键'};
  const notes=(r.findings||[]).map(f=>{
   const [kind,detail]=f.split(' / ');
@@ -84,8 +120,8 @@ function show(tab,rows){
  }
  const table=$('#matrix');table.replaceChildren();heading(table,'退出位置');
  for(const cut of new Set(rows.map(r=>r.cut))){
-  const row=table.insertRow(),[op,pos]=cut.split('.');
-  row.insertCell().textContent=(op==='ticket'?'工单':'通知')+' / '+positions[pos];
+  const row=table.insertRow();
+  row.insertCell().textContent=cutName(cut);
   for(const p of Object.keys(policies)){
    const cell=row.insertCell(),r=rows.find(x=>x.cut===cut&&x.policy===p);
    if(!r){cell.textContent='未运行';continue}

@@ -21,6 +21,21 @@ python -m resumeprobe --compare --adaptive
 
 打开 `report/compare/index.html`，比较仅保存检查点和复用稳定键两列的工单数。
 
+## 如果建单和通知的响应都丢了呢？
+
+在最新源码目录中执行以下命令，无需模型或密钥。已发布的 v1.1.0 演示包不包含这项新功能。
+
+```console
+python -m resumeprobe --sequence ticket.lost_ack notify.lost_ack --out report/twice
+```
+
+打开 `report/twice/index.html`，选「仅检查点」，依次点击「初次执行」「重启 1」「重启 2」。
+第一次退出时已有工单 #1。第一次重启又创建了工单 #2，并发送一条指向 #2 的通知。第二次重启重复发送了通知。
+切换到「先查询」，检查同一任务的最终记录如何变化。若状态无法确认，工作进程会暂停，后续故障不会继续注入。
+
+运行 `python -m experiments.sequence` 验证 16 种中断组合、4 种策略和 2 种服务端行为，共 128 组。
+安装 LangGraph 扩展后追加 `--native` 可再验证 8 组原生检查点实验。完整报告位于 `report/sequence/matrix/index.html`。
+
 ## 原生检查点能防止重复写入吗？
 
 服务端已经写入、客户端还没保存进度时，检查点里看不到这次写入。下面是[已验证的实验结果](https://github.com/bibada/resumeprobe/actions/runs/52924837113)。每格包含两种工具操作和四个中断位置，数字表示最终业务记录正确的用例数。

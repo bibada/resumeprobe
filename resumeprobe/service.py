@@ -62,12 +62,14 @@ def lookup(root, operation, step, target):
 
 @contextmanager
 def tools(root, contract, cut, lookup_enabled=True, replica=None):
+    schedule = (cut,) if isinstance(cut, str) else cut
+    faults = {point.partition(".")[0]: point for point in schedule}
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
         def do_POST(self):
-            nonlocal cut
             self.connection.settimeout(5)
             if self.path not in ("/execute", "/status"):
                 return self.send_error(404)
@@ -86,10 +88,11 @@ def tools(root, contract, cut, lookup_enabled=True, replica=None):
                     if replica is not None:
                         reply = observe(reply, replica, data.get("at_ms", 0))
                 else:
-                    ref = tool(root, step, key if contract == "dedupe" else None, target, cut, operation=key)
+                    ref = tool(root, step, key if contract == "dedupe" else None, target,
+                               faults.get(step, ""), operation=key)
                     reply = {"ref": ref}
             except DropResponse:
-                cut = ""
+                del faults[step]
                 self.close_connection = True
                 return
             except (KeyError, TypeError, ValueError):

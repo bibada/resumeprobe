@@ -22,6 +22,36 @@ python -m resumeprobe --compare --adaptive
 
 Open `report/compare/index.html` and compare ticket counts for checkpoint and stable key.
 
+## Two crashes in one task
+
+Use the current source checkout for this feature. Select one boundary per operation, in order.
+Available boundaries are `before_commit`, `lost_ack`, `before_checkpoint` and `after_checkpoint`.
+The CLI runs all four recovery policies under both service contracts. It rejects `--model` for sequences.
+
+```console
+python -m resumeprobe --sequence ticket.lost_ack notify.lost_ack --out report/twice
+python -m experiments.sequence
+```
+
+The first command writes eight cases to `report/twice`. The second checks 128 cases
+(16 boundary pairs × 4 policies × 2 contracts) in `report/sequence/matrix`.
+Add `--native` to the second command to include eight LangGraph cases with both responses lost.
+The [CI workflow](https://github.com/bibada/resumeprobe/actions/workflows/test.yml) publishes
+the combined HTML and JSON as **double-crash-matrix**.
+
+```python
+from resumeprobe import run_case
+
+row = run_case(policy="checkpoint", cut=("ticket.lost_ack", "notify.lost_ack"))
+assert [a["exit_code"] for a in row["attempts"]] == [73, 73, 0]
+assert [len(a["effects"]) for a in row["attempts"]] == [1, 3, 4]
+```
+
+Each snapshot contains all committed effects at process exit. The timeline buttons change
+the selected snapshot while the verdict always refers to the final ledger.
+A held or rejected decision stops execution early. Inspect `exit_code` before interpreting
+`planned_cut` as an injected failure. Reports saved before this feature remain readable.
+
 ## Does a native checkpoint prevent duplicate writes?
 
 The following commands run 64 paired cases and replace the default reports under report and report/native.
@@ -157,4 +187,4 @@ Run `python -m unittest -v` for tests. See [release instructions](RELEASE.md) fo
 
 ## Scope
 
-This lab uses one worker, a single restart and two simulated business operations. It does not guarantee exactly-once delivery. The drift study uses virtual time and delayed shadow audits that may not be available in a deployed system. No private model logs are needed for the public demo.
+This lab runs one worker at a time, with one or two restarts and two simulated business operations. It does not guarantee exactly-once delivery. The drift study uses virtual time and delayed shadow audits that may not be available in a deployed system. No private model logs are needed for the public demo.

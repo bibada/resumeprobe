@@ -13,6 +13,13 @@ def has_saver():
 
 @unittest.skipUnless(has_saver(), "requires LangGraph SQLite")
 class NativeCheckpointTest(unittest.TestCase):
+    def test_two_successive_native_restores(self):
+        row = evaluate("adaptive", ("ticket.lost_ack", "notify.lost_ack"), "ignore", mode="native")
+        self.assertTrue(row["ok"])
+        self.assertEqual([line for line in row["trace"] if line.startswith("native / resume")],
+                         ["native / resume ticket", "native / resume notify"])
+        self.assertEqual([len(a["effects"]) for a in row["attempts"]], [1, 2, 2])
+
     def test_resume_from_persisted_boundary(self):
         for step, following in (("ticket", "notify"), ("notify", "finish")):
             with self.subTest(step=step):

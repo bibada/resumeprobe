@@ -29,6 +29,17 @@ python -m resumeprobe --compare --adaptive
 
 Open `report/compare/index.html` or double-click [Quickstart.cmd](scripts/windows/Quickstart.cmd) on Windows.
 
+### Two crashes in one task
+
+From the current checkout, drop both the ticket response and the notification response.
+Open the report to step through three snapshots of the same ledger.
+
+```console
+python -m resumeprobe --sequence ticket.lost_ack notify.lost_ack --out report/twice
+```
+
+In `report/twice/index.html`, choose **Checkpoint only** (仅检查点). The first process creates one ticket. The second creates another ticket and sends a notification. The third repeats that notification. [Run all 16 fault combinations](docs/GUIDE.md#two-crashes-in-one-task).
+
 ## When does a checkpoint fall short?
 
 A checkpoint can tell the worker where to resume. When a response gets lost, the service may already have committed a write that the worker never recorded.
