@@ -1,0 +1,96 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ResumeProbe · 恢复实验室</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:32px 4%;max-width:1240px;background:#0c151c;color:#edf5f7;font:15px/1.6 system-ui}
+header,nav,article{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header,small{color:#75e5c0;letter-spacing:.08em;font:14px monospace}h1{font-size:clamp(24px,4vw,38px);margin:28px 0 6px}
+p,th,footer{color:#adc0ce;font-weight:400}section,article,details{background:#14232e;border:1px solid #273c48;border-radius:14px;padding:20px;margin:18px 0}
+button,select{font:inherit;color:inherit;background:#223948;border:0;border-radius:7px;padding:9px 14px;cursor:pointer;max-width:100%}
+button:hover,button[aria-pressed=true]{outline:2px solid white}nav{justify-content:flex-start}nav button[aria-pressed=true]{background:#335667}
+.scroll{overflow:auto}table{width:100%;text-align:left;border-spacing:6px;white-space:nowrap}td button{width:100%;padding:5px 12px}th{text-align:center}th:first-child{text-align:left}
+.pass{background:#17463f;color:#a4f3d2}.fail{background:#542e29;color:#ffb99e}.hold{background:#59471f;color:#ffdf92}
+article{align-items:start}main,aside{flex:1;min-width:min(300px,100%)}pre{font:14px/1.65 monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:#c4dbe5}
+#stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:20px 0}strong{display:block;font-size:24px;color:white}
+#stats div{padding:13px 16px;background:#172936;border-radius:10px;color:#9fb5c3}summary{cursor:pointer}footer{font-size:13px}
+</style>
+<header>RESUMEPROBE　/　RECOVERY LAB　1.0<select aria-label="实验数据" id="source"></select></header>
+<h1>故障恢复对照实验</h1>
+<p>创建工单 → 通知负责人。每个用例计划中断一次，按服务端最终记录判定。</p>
+<details open><summary>各批次结果 · 通过数 / 已运行数</summary><div class="scroll"><table id="overview"></table></div></details>
+<nav></nav><div id="stats"></div>
+<section><small>01 / 选择退出位置与恢复策略</small><div class="scroll"><table id="matrix"></table></div></section>
+<article><main><small id="label"></small><h3>进程事件</h3><pre id="log"></pre></main><aside><small>02 / 核验结果</small><h3 id="result"></h3><pre id="effects"></pre><p id="why"></p><hr><h3>当前用例</h3><pre id="usage"></pre></aside></article>
+<footer>通过条件为恰好一张工单和一条指向它的通知。先查询策略依赖权威状态接口。不同批次可能覆盖不同场景，请比较相同条件。— 表示数据缺失或不适用。费用按配置单价估算。</footer>
+<script>
+const runs=__DATA__;
+const $=s=>document.querySelector(s);
+const policies={checkpoint:'仅检查点',new_key:'重启换键',stable_key:'稳定键',adaptive:'先查询'};
+const positions={before_commit:'提交前回滚',lost_ack:'提交后响应丢失',before_checkpoint:'收到响应，未存进度',after_checkpoint:'进度保存后'};
+const contracts={dedupe:'服务端去重',ignore:'服务端忽略键'};
+const name=r=>[r.model||'固定决策',r.source].filter(Boolean).join(' / ');
+const names=[...new Set(runs.map(name))];
+const score=rows=>rows.length?rows.filter(r=>r.ok).length+' / '+rows.length:'—';
+function el(tag,parent,text){const node=document.createElement(tag);parent.append(node);node.textContent=text;return node}
+function heading(table,first){const row=table.insertRow();for(const t of [first,...Object.values(policies)])el('th',row,t)}
+function pressed(b,selector){document.querySelectorAll(selector).forEach(x=>x.setAttribute('aria-pressed',x===b))}
+function select(b,r){
+ pressed(b,'#matrix button');
+ $('#label').textContent=policies[r.policy]+' / '+r.cut;
+ $('#log').textContent=r.trace.join('\n');
+ $('#result').textContent=r.held?'已暂停，需核实':r.ok?'业务记录正确':'未通过';
+ $('#effects').textContent=r.effects.map(([id,op,target])=>'#'+id+(op==='ticket'?' 创建工单':' 通知 → 工单 #'+target)).join('\n')||'无提交记录';
+ const reasons={'no key':'没有去重键','server ignores key':'服务端忽略去重键','key changed on restart':'重启后换键'};
+ const notes=(r.findings||[]).map(f=>{
+  const [kind,detail]=f.split(' / ');
+  if(kind==='decision rejected')return '模型决策被拒绝 · '+detail;
+  if(kind==='unknown outcome')return '无法确认上一次提交，停止写入';
+  return (kind==='duplicate ticket'?'重复建单':'重复通知')+' · '+(reasons[detail]||detail);
+ });
+ if(r.restarted===false)notes.unshift('在故障注入前结束');
+ if(r.trace.some(t=>t.startsWith('recovery / restored')))notes.push('查询确认提交，恢复原记录，没有重复调用写入工具');
+ if(r.trace.some(t=>t.endsWith('absent, retry')))notes.push('查询确认未提交，重新执行');
+ if(r.trace.some(t=>t.includes(' / reused #')))notes.push('服务端识别出重复请求，返回原记录');
+ $('#why').textContent=notes.join('。')||'按检查点继续执行。';
+ const m=r.metrics||{},calls=m.calls||[];
+ $('#usage').textContent=['进程总耗时 (ms)   '+(m.elapsed_ms??'—'),'请求耗时 (ms)     '+(calls.map(c=>c.ms).join(' / ')||'—'),'输入 / 输出 Token  '+(m.prompt_tokens??'—')+' / '+(m.completion_tokens??'—'),'估算费用 (USD)    '+(m.estimated_usd?.toFixed(7)??'—')].join('\n');
+}
+function show(tab,rows){
+ pressed(tab,'nav button');
+ $('#stats').replaceChildren();
+ const counts=rows.map(r=>r.trace.filter(t=>t==='model / requesting decision').length);
+ for(const [label,n] of [['通过用例',score(rows)],['重复写入用例',rows.filter(r=>r.effects.some((e,i,a)=>a.slice(0,i).some(f=>f[1]===e[1]))).length],['状态查询',rows.filter(r=>r.trace.some(t=>t.startsWith('recovery /'))).length],['模型请求',rows[0].mode==='model'&&counts.every(Boolean)?counts.reduce((a,b)=>a+b,0):'—']]){
+  el('strong',el('div',$('#stats'),label),n)
+ }
+ const table=$('#matrix');table.replaceChildren();heading(table,'退出位置');
+ for(const cut of new Set(rows.map(r=>r.cut))){
+  const row=table.insertRow(),[op,pos]=cut.split('.');
+  row.insertCell().textContent=(op==='ticket'?'工单':'通知')+' / '+positions[pos];
+  for(const p of Object.keys(policies)){
+   const cell=row.insertCell(),r=rows.find(x=>x.cut===cut&&x.policy===p);
+   if(!r){cell.textContent='未运行';continue}
+   const b=el('button',cell,r.held?'暂停':r.ok?'通过':'异常');
+   b.className=r.held?'hold':r.ok?'pass':'fail';b.onclick=()=>select(b,r);
+  }
+ }
+ ($('#matrix .fail')||$('#matrix button')).click();
+}
+heading($('#overview'),'数据来源 · 服务端行为');
+for(const n of names){
+ el('option',$('#source'),n);
+ for(const c of Object.keys(contracts)){
+  const group=runs.filter(r=>name(r)===n&&r.contract===c);
+  if(!group.length)continue;
+  const row=$('#overview').insertRow();row.insertCell().textContent=n+' · '+contracts[c];
+  for(const p of Object.keys(policies))row.insertCell().textContent=score(group.filter(r=>r.policy===p));
+ }
+}
+$('#source').onchange=()=>{
+ $('nav').replaceChildren();
+ const batch=runs.filter(r=>name(r)===$('#source').value);
+ for(const c of new Set(batch.map(r=>r.contract))){
+  const tab=el('button',$('nav'),contracts[c]);tab.onclick=()=>show(tab,batch.filter(r=>r.contract===c));
+ }
+ $('nav button').click();
+};
+$('#source').onchange();
+</script></html>
