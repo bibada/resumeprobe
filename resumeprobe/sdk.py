@@ -67,8 +67,9 @@ def write_report(rows, out):
     return out / "index.html"
 
 
-def benchmark(models, out, *, environment, policies=POLICIES):
-    """Compare one lost acknowledgement across explicit endpoints. Secrets stay in process environments."""
+def validate_models(models, policies, environment):
+    from urllib.parse import urlsplit
+
     if not models or not policies or any(p not in (*POLICIES, "adaptive") for p in policies):
         raise ValueError("Expected models and valid policies")
     if len(set(policies)) != len(policies):
@@ -76,15 +77,37 @@ def benchmark(models, out, *, environment, policies=POLICIES):
     validated = []
     labels = set()
     for config in models:
-        if set(config) - {"name", "model", "endpoint", "key_env"}:
+        if not isinstance(config, dict) or set(config) - {"name", "model", "endpoint", "key_env"}:
             raise ValueError("Only name, model, endpoint and key_env are supported")
+        if not {"name", "model", "endpoint"} <= set(config) or not all(
+                isinstance(v, str) and v.strip() for v in config.values()):
+            raise ValueError("Expected nonempty model name, model ID and endpoint")
+        url = urlsplit(config["endpoint"])
+        local = url.hostname in ("127.0.0.1", "localhost", "::1")
+        if not url.hostname or url.username is not None or url.fragment or not (
+                url.scheme == "https" or (local and url.scheme == "http")):
+            raise ValueError("Expected HTTPS or a loopback HTTP endpoint without credentials")
+        if url.port == 0:
+            raise ValueError("Invalid endpoint port")
         label = config["name"]
         if not label or label in labels:
             raise ValueError("Model names must be distinct")
         labels.add(label)
-        key = environment[config["key_env"]] if config.get("key_env") else ""
+        key = ""
+        if "key_env" in config and environment is not None:
+            key = environment.get(config["key_env"])
+            if not key or not key.strip():
+                raise ValueError("Required model credential is missing")
         validated.append((label, dict(PROBE_ENDPOINT=config["endpoint"], PROBE_MODEL=config["model"],
                                      PROBE_API_KEY=key)))
+    return validated
+
+
+def benchmark(models, out, *, environment, policies=POLICIES):
+    """Compare one lost acknowledgement across explicit endpoints. Secrets stay in process environments."""
+    if environment is None:
+        raise ValueError("Expected an environment mapping")
+    validated = validate_models(models, policies, environment)
     rows = []
     for label, env in validated:
         for policy in policies:

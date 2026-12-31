@@ -16,7 +16,8 @@ article{align-items:start}main,aside{flex:1;min-width:min(300px,100%)}pre{font:1
 <header>RESUMEPROBE　/　RECOVERY LAB　1.0<select aria-label="实验数据" id="source"></select></header>
 <h1>故障恢复对照实验</h1>
 <p>创建工单 → 通知负责人。每个用例计划中断一次，按服务端最终记录判定。</p>
-<details open><summary>各批次结果 · 通过数 / 已运行数</summary><div class="scroll"><table id="overview"></table></div></details>
+<section id="batch" hidden><small>批量评测 · 按模型与策略汇总</small><p id="budget"></p><div class="scroll"><table id="totals"></table></div><p>重复写入可与其他结果重叠。P95 按已收到的响应计算，任一请求缺少用量时总 Token 显示为 —。</p></section>
+<details open id="allruns"><summary>各批次结果 · 通过数 / 已运行数</summary><div class="scroll"><table id="overview"></table></div></details>
 <nav></nav><div id="stats"></div>
 <section><small>01 / 选择退出位置与恢复策略</small><div class="scroll"><table id="matrix"></table></div></section>
 <article><main><small id="label"></small><h3>进程事件</h3><pre id="log"></pre></main><aside><small>02 / 核验结果</small><h3 id="result"></h3><pre id="effects"></pre><p id="why"></p><hr><h3>当前用例</h3><pre id="usage"></pre></aside></article>
@@ -61,6 +62,7 @@ function select(b,r){
  const reasons={'no key':'没有去重键','server ignores key':'服务端忽略去重键','key changed on restart':'重启后换键'};
  const notes=(r.findings||[]).map(f=>{
   const [kind,detail]=f.split(' / ');
+  if(kind==='execution error')return '执行失败 · '+detail;
   if(kind==='decision rejected')return '模型决策被拒绝 · '+detail;
   if(kind==='unknown outcome')return '无法确认上一次提交，停止写入';
   return (kind==='duplicate ticket'?'重复建单':'重复通知')+' · '+(reasons[detail]||detail);
@@ -93,6 +95,18 @@ function show(tab,rows){
  }
  ($('#matrix .fail')||$('#matrix button')).click();
 }
+function showBatch(s){
+ $('#batch').hidden=false;
+ $('#allruns').open=false;
+ $('#budget').textContent='已记录 '+s.completed+' / '+s.trials+' 组 · 待运行 '+s.pending+' · 结果未知 '+s.unknown.length+' · 已预留 '+s.reserved+' / '+s.limit+' 次请求';
+ const table=$('#totals'),head=table.insertRow();
+ for(const t of ['模型','策略','正确 / 已记录','重复写入','决策被拒','暂停','执行失败','响应 / 请求','P95 (ms)','总 Token'])el('th',head,t);
+ for(const g of s.groups){
+  const tr=table.insertRow();
+  for(const v of [g.label,policies[g.policy],g.correct+' / '+g.trials,g.duplicates,g.rejected,g.held,g.error,g.responses+' / '+g.requests,g.p95_ms??'—',g.tokens??'—'])tr.insertCell().textContent=v;
+ }
+}
+if(typeof batchSummary!=='undefined'&&batchSummary)showBatch(batchSummary);
 heading($('#overview'),'数据来源 · 服务端行为');
 for(const n of names){
  el('option',$('#source'),n);

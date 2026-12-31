@@ -155,7 +155,7 @@ def worker(root, policy, attempt, url, cut="", mode="scripted", task="case-42"):
 
 
 def evaluate(policy, cut, contract="dedupe", mode="scripted", journal=None, lookup_enabled=True, action=None,
-             replica=None, deadline=None, model_env=None):
+             replica=None, deadline=None, model_env=None, capture_errors=False):
     start = perf_counter()
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
@@ -167,6 +167,7 @@ def evaluate(policy, cut, contract="dedupe", mode="scripted", journal=None, look
             (root / "action").write_text(action, encoding="utf8")
         rejected = False
         held = False
+        failure = None
         with tools(root, contract, cut, lookup_enabled, replica) as url:
             for attempt in range(2):
                 try:
@@ -177,6 +178,9 @@ def evaluate(policy, cut, contract="dedupe", mode="scripted", journal=None, look
                     )
                 except subprocess.TimeoutExpired:
                     event(root, "worker / timeout")
+                    if capture_errors and mode == "model":
+                        failure = "worker timeout"
+                        break
                     raise
                 finally:
                     if journal:
@@ -189,6 +193,9 @@ def evaluate(policy, cut, contract="dedupe", mode="scripted", journal=None, look
                 if result.returncode == REJECTED:
                     rejected = True
                     break
+                if result.returncode == 2 and capture_errors and mode == "model":
+                    failure = "model request failed"
+                    break
                 if result.returncode != (CRASH if not attempt else 0):
                     raise RuntimeError(f"{policy} at {cut}, attempt {attempt}: unexpected exit {result.returncode}")
                 if not attempt:
@@ -196,9 +203,11 @@ def evaluate(policy, cut, contract="dedupe", mode="scripted", journal=None, look
         with closing(sqlite3.connect(root / "service.db")) as db:
             created = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='effects'").fetchone()
             effects = db.execute("SELECT id,op,target FROM effects ORDER BY id").fetchall() if created else []
-        ok = not held and not rejected and len(effects) == 2 and effects[0][1:] == ("ticket", None) and effects[1][1:] == ("notify", effects[0][0])
+        ok = not failure and not held and not rejected and len(effects) == 2 and effects[0][1:] == ("ticket", None) and effects[1][1:] == ("notify", effects[0][0])
         trace = (root / "events").read_text(encoding="utf8").splitlines()
         findings = ["unknown outcome / held"] if held else []
+        if failure:
+            findings.append("execution error / " + failure)
         if rejected:
             findings.append(trace[-1])
         for op in STEPS:
@@ -218,7 +227,7 @@ def evaluate(policy, cut, contract="dedupe", mode="scripted", journal=None, look
 
 
 def main():
-    parser = argparse.ArgumentParser(description="ResumeProbe 1.0 - local crash lab", epilog="Subcommands: benchmark CONFIG, report SOURCES --out PAGE, --version")
+    parser = argparse.ArgumentParser(description="ResumeProbe 1.0 - local crash lab", epilog="Subcommands: batch CONFIG, benchmark CONFIG, report SOURCES --out PAGE, --version")
     parser.add_argument("--worker", nargs=6, help=argparse.SUPPRESS)
     parser.add_argument("--out", type=Path)
     engine = parser.add_mutually_exclusive_group()

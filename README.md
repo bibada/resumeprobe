@@ -63,6 +63,31 @@ pending write is reconciled. This tests external effects, not LangGraph's native
 checkpointer. Run `python -m resumeprobe --langgraph` to include services that ignore
 keys and all eight interruption points. [CI and downloadable comparison](https://github.com/bibada/resumeprobe/actions/workflows/test.yml)
 
+## Repeat a model comparison with a request limit
+
+Preview a plan without a key or network access. This example schedules nine
+lost-acknowledgement trials against the local deduplicating ticket service.
+
+```console
+python -m resumeprobe batch examples/deepseek.json --policies checkpoint stable_key adaptive --repeats 3
+```
+
+For a live run, verify the model ID and endpoint, set the environment variable
+named by `key_env` locally, then append `--max-calls 9` to run the first three
+trials. **Live requests may incur charges.** Resume the same command with
+`--resume --max-calls 27` in place of the original limit. The limit counts
+requests across the batch, not dollars or tokens. Each trial reserves three
+requests before starting, even if fewer are sent. Use a dedicated output
+directory per plan. Keep the same model configuration and policy order.
+
+Open `report-model/batch/index.html` for per-trial traces and aggregate results.
+`summary.json` records measured responses, nearest-rank P95 in milliseconds,
+token totals when complete, duplicate cases and pending trials. An endpoint
+failure pauses the batch after saving the partial ledger. Invalid tool choices
+count as rejected decisions. Resume skips previously reserved trials, including
+unknown outcomes after interruption. Keep `batch.sqlite` to resume. A nonzero
+exit flags an error or unknown reservation even on a later resume.
+
 ## Try the SDK
 
 ```python

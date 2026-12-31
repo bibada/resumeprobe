@@ -50,6 +50,22 @@ python -m unittest -v test_langgraph
 这里检验的是外部工具写入结果，未使用 LangGraph 原生检查点。运行 `python -m resumeprobe --langgraph`
 可覆盖两种服务端行为和八个中断点。[查看 CI 和对照报告](https://github.com/bibada/resumeprobe/actions/workflows/test.yml)
 
+## 有请求上限的模型批量评测
+
+先预览计划。下面的命令不访问模型接口，也不需要密钥。它会安排三种策略各运行三次，模拟工单写入后响应丢失，服务端支持去重。
+
+```console
+python -m resumeprobe batch examples/deepseek.json --policies checkpoint stable_key adaptive --repeats 3
+```
+
+真实调用可能付费。核对配置中的模型名和地址，在本机设置 `DEEPSEEK_API_KEY` 后，给上面的命令追加 `--max-calls 9` 可先跑三组。
+续跑时将该参数替换成 `--resume --max-calls 27`，保持模型、策略顺序和重复次数不变。
+上限按整批累计请求数计算，不限制金额或 Token。每组开始前预留 3 次，实际调用较少时也不退回。
+
+在 `report-model/batch/index.html` 查看每组轨迹与汇总。`summary.json` 记录重复写入、响应数、响应时间 P95 和用量。
+接口出错时保留已有业务记录并暂停；模型选错工具时记录为决策被拒。保留 `batch.sqlite` 才能续跑。
+已预留的组不会自动重跑，包括中断后结果未知的组。整批存在执行错误或未知结果时，命令返回非零退出码。
+
 ## 实验入口
 
 | Windows 入口 | 用途 |

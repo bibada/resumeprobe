@@ -24,10 +24,12 @@ def summarize(calls, elapsed_ms):
     return metrics
 
 
-def render(rows, destination):
+def render(rows, destination, *, batch_summary=None):
     template = Path(__file__).with_name("viewer.html").read_text(encoding="utf8")
     data = json.dumps(rows, allow_nan=False).replace("<", "\\u003c")
-    destination.write_text(template.replace("__DATA__", data), encoding="utf8")
+    payload = json.dumps(batch_summary, allow_nan=False).replace("<", "\\u003c")
+    destination.write_text(template.replace("const runs=__DATA__;", "const runs=" + data +
+                                            ";\nconst batchSummary=" + payload + ";"), encoding="utf8")
 
 
 def main():
